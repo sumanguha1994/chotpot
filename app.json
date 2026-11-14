@@ -1,0 +1,29 @@
+{
+  "expo": {
+    "name": "ChotPot",
+    "slug": "chotpot-app",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "assetBundlePatterns": [
+      "**/*"
+    ],
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.chotpot.app"
+    },
+    "android": {
+      "package": "com.chotpot.app"
+    },
+    "plugins": [
+      "expo-status-bar",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow ChotPot to check whether your pickup location is within 20 km of Jhargram and share it with your service request."
+        }
+      ],
+      "expo-video"
+    ]
+  }
+}
