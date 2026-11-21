@@ -1,16 +1,29 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, KeyboardAvoidingView, ScrollView, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { tr } from '../config/localization';
+import KeyboardSafeScrollView from '../components/KeyboardSafeScrollView';
+import { db } from '../config/firebase';
+import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 
 export default function ProfileScreen({ topClearance, user, language = 'en', onUpdateUser, onBack }) {
   const t = value => tr(language, value);
   const [name, setName] = useState(user.name);
   const [address, setAddress] = useState(user.address);
+  const [saving, setSaving] = useState(false);
 
-  const handleSave = () => {
-    onUpdateUser({ ...user, name, address });
-    Alert.alert(t('Saved'), t('Profile updated successfully!'));
+  const handleSave = async () => {
+    if (!name.trim()) return Alert.alert(t('Required'), t('Please enter your name.'));
+    setSaving(true);
+    try {
+      if (!user.isDemo) await setDoc(doc(db, 'users', user.uid), { uid: user.uid, name: name.trim(), phone: user.phone, address: address.trim(), updatedAt: serverTimestamp() }, { merge: true });
+      onUpdateUser({ ...user, name: name.trim(), address: address.trim() });
+      Alert.alert(t('Saved'), t('Profile updated successfully!'));
+    } catch (error) {
+      Alert.alert(t('Could not save profile'), t('Check your Firebase configuration and Firestore rules, then try again.'));
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -22,22 +35,24 @@ export default function ProfileScreen({ topClearance, user, language = 'en', onU
         <Text style={styles.title}>{t('Edit Profile')}</Text>
       </View>
 
-      <View style={{ padding: 16 }}>
-        <View style={styles.card}>
-          <Text style={styles.label}>{t('FULL NAME')}</Text>
-          <TextInput style={styles.input} value={name} onChangeText={setName} />
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+        <KeyboardSafeScrollView contentContainerStyle={{ padding: 16, paddingBottom: 60 }} keyboardShouldPersistTaps="handled">
+          <View style={styles.card}>
+            <Text style={styles.label}>{t('FULL NAME')}</Text>
+            <TextInput style={[styles.input, { color: '#111827', backgroundColor: '#FFFFFF' }]} placeholderTextColor="#94a3b8" value={name} onChangeText={setName} placeholder={t('Your name')} />
 
-          <Text style={styles.label}>{t('MOBILE NUMBER')}</Text>
-          <TextInput style={[styles.input, { backgroundColor: '#f1f5f9', color: '#64748b' }]} value={user.phone} editable={false} />
+            <Text style={styles.label}>{t('MOBILE NUMBER')}</Text>
+            <TextInput style={[styles.input, { backgroundColor: '#f1f5f9', color: '#64748b' }]} value={user.phone} editable={false} />
 
-          <Text style={styles.label}>{t('SAVED HOME ADDRESS')}</Text>
-          <TextInput style={styles.input} multiline value={address} onChangeText={setAddress} />
+            <Text style={styles.label}>{t('SAVED HOME ADDRESS')}</Text>
+            <TextInput style={[styles.input, { minHeight: 70, textAlignVertical: 'top', color: '#111827', backgroundColor: '#FFFFFF' }]} placeholderTextColor="#94a3b8" multiline value={address} onChangeText={setAddress} placeholder={t('Your home address')} />
 
-          <TouchableOpacity style={styles.saveBtn} onPress={handleSave}>
-            <Text style={styles.saveText}>{t('Save Changes')}</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
+            <TouchableOpacity style={styles.saveBtn} onPress={handleSave} disabled={saving}>
+              <Text style={styles.saveText}>{saving ? t('Saving...') : t('Save Changes')}</Text>
+            </TouchableOpacity>
+          </View>
+        </KeyboardSafeScrollView>
+      </KeyboardAvoidingView>
     </View>
   );
 }

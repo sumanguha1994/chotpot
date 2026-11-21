@@ -14,23 +14,13 @@ import {
 } from 'firebase/storage';
 import { db, storage } from '../config/firebase';
 import { tr } from '../config/localization';
+import KeyboardSafeScrollView from '../components/KeyboardSafeScrollView';
 
 const CATEGORIES = [
   { id: 'chef-events', title: 'Chef & Events', subtitle: 'Emergency cooks, parties and event staff', icon: 'restaurant', color: '#e11d48' },
   { id: 'driver-rental', title: 'Driver & Car Rental', subtitle: 'Driver-only and car rental work', icon: 'car-sport', color: '#2563eb' },
   { id: 'home-services', title: 'Home Services', subtitle: 'Electrician, plumber, cleaning and more', icon: 'home', color: '#059669' },
   { id: 'runner-delivery', title: 'Runner Delivery', subtitle: 'Markets, pharmacy and nearby restaurants', icon: 'bicycle', color: '#7c3aed' }
-];
-
-const SAMPLE_VIDEO = 'https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4';
-
-const DEMO_MEDIA = [
-  { id: 'sample-chef-1', categoryId: 'chef-events', type: 'image', title: 'A fresh meal prepared at home', description: 'Sample chef service photo', url: 'https://images.unsplash.com/photo-1556911220-bff31c812dba?auto=format&fit=crop&w=1000&q=85' },
-  { id: 'sample-chef-2', categoryId: 'chef-events', type: 'image', title: 'Party dining setup', description: 'Sample event service photo', url: 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=1000&q=85' },
-  { id: 'sample-video-1', categoryId: 'chef-events', type: 'video', title: 'Sample service video', description: 'Demo video player sample', url: SAMPLE_VIDEO },
-  { id: 'sample-driver-1', categoryId: 'driver-rental', type: 'image', title: 'Car rental sample', description: 'Sample driver and car rental photo', url: 'https://images.unsplash.com/photo-1503376780353-7e6692767b70?auto=format&fit=crop&w=1000&q=85' },
-  { id: 'sample-home-1', categoryId: 'home-services', type: 'image', title: 'Home repair sample', description: 'Sample home service photo', url: 'https://images.unsplash.com/photo-1621905251189-08b45d6a269e?auto=format&fit=crop&w=1000&q=85' },
-  { id: 'sample-market-1', categoryId: 'runner-delivery', type: 'image', title: 'Fresh market produce', description: 'Sample runner delivery photo', url: 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=1000&q=85' }
 ];
 
 function GalleryVideo({ item }) {
@@ -62,7 +52,6 @@ function MediaCard({ item, onOpenImage, language = 'en' }) {
       <View style={styles.mediaCopy}>
         <View style={styles.mediaTagRow}>
           <Text style={styles.mediaType}>{item.type === 'video' ? 'VIDEO' : 'PHOTO'}</Text>
-          {item.isDemo && <Text style={styles.demoTag}>DEMO</Text>}
         </View>
         <Text style={styles.mediaTitle}>{t(item.title)}</Text>
         {!!item.description && <Text style={styles.mediaDescription}>{t(item.description)}</Text>}
@@ -89,13 +78,10 @@ export default function GalleryScreen({ topClearance, user, language = 'en' }) {
 
   const isAdmin = user?.isAdmin === true;
   const selectedCategory = CATEGORIES.find(item => item.id === categoryId);
-  const categoryMedia = useMemo(() => {
-    if (!categoryId) return [];
-    return [
-      ...DEMO_MEDIA.filter(item => item.categoryId === categoryId).map(item => ({ ...item, isDemo: true })),
-      ...remoteMedia.filter(item => item.categoryId === categoryId)
-    ];
-  }, [categoryId, remoteMedia]);
+  const categoryMedia = useMemo(
+    () => remoteMedia.filter(item => item.categoryId === categoryId),
+    [categoryId, remoteMedia]
+  );
 
   useEffect(() => {
     if (!user?.uid || user.isDemo) return undefined;
@@ -104,11 +90,13 @@ export default function GalleryScreen({ topClearance, user, language = 'en' }) {
       return onSnapshot(galleryQuery, snapshot => {
         setRemoteMedia(snapshot.docs.map(document => ({ id: document.id, ...document.data() })));
         setGalleryError('');
-      }, () => {
-        setGalleryError('Live gallery is unavailable. Check Firebase Firestore access.');
+      }, error => {
+        console.error('Failed to load gallery media:', error);
+        setGalleryError(error.message || 'Could not load gallery. Check Firestore rules and connection.');
       });
     } catch (error) {
-      setGalleryError('Live gallery is unavailable. Check Firebase Firestore access.');
+      console.error('Could not subscribe to gallery media:', error);
+      setGalleryError(error.message || 'Could not load gallery. Check Firestore rules and connection.');
       return undefined;
     }
   }, [user?.uid, user?.isDemo]);
@@ -227,7 +215,7 @@ export default function GalleryScreen({ topClearance, user, language = 'en' }) {
       </View>
 
       {manageMode ? (
-        <ScrollView contentContainerStyle={styles.managerContent} keyboardShouldPersistTaps="handled">
+        <KeyboardSafeScrollView contentContainerStyle={styles.managerContent} keyboardShouldPersistTaps="handled">
           <View style={styles.managerCard}>
             <Text style={styles.sectionHeading}>{t('New gallery item')}</Text>
             <Text style={styles.fieldLabel}>{t('SECTION')}</Text>
@@ -244,9 +232,9 @@ export default function GalleryScreen({ topClearance, user, language = 'en' }) {
             </ScrollView>
 
             <Text style={styles.fieldLabel}>{t('TITLE')}</Text>
-            <TextInput style={styles.input} value={title} onChangeText={setTitle} placeholder={t('e.g. Birthday dinner by our party chef')} />
+            <TextInput style={[styles.input, { color: '#111827', backgroundColor: '#FFFFFF' }]} placeholderTextColor="#94a3b8" value={title} onChangeText={setTitle} placeholder={t('e.g. Birthday dinner by our party chef')} />
             <Text style={styles.fieldLabel}>{t('CAPTION (OPTIONAL)')}</Text>
-            <TextInput style={[styles.input, styles.captionInput]} value={description} onChangeText={setDescription} placeholder={t('Short description')} multiline />
+            <TextInput style={[styles.input, styles.captionInput, { color: '#111827', backgroundColor: '#FFFFFF' }]} placeholderTextColor="#94a3b8" value={description} onChangeText={setDescription} placeholder={t('Short description')} multiline />
 
             <Text style={styles.fieldLabel}>{t('ADD BY')}</Text>
             <View style={styles.sourceTabs}>
@@ -279,7 +267,8 @@ export default function GalleryScreen({ topClearance, user, language = 'en' }) {
                   ))}
                 </View>
                 <TextInput
-                  style={styles.input}
+                  style={[styles.input, { color: '#111827', backgroundColor: '#FFFFFF' }]}
+                  placeholderTextColor="#94a3b8"
                   value={link}
                   onChangeText={setLink}
                   placeholder={t('Paste a direct .jpg, .png, or .mp4 link')}
@@ -297,7 +286,7 @@ export default function GalleryScreen({ topClearance, user, language = 'en' }) {
             {!!galleryError && <Text style={styles.errorText}>{galleryError}</Text>}
             <Text style={styles.helpText}>{t('Uploaded files go to Firebase Storage; the gallery item and link go to Firestore. Direct links are saved as provided.')}</Text>
           </View>
-        </ScrollView>
+        </KeyboardSafeScrollView>
       ) : selectedCategory ? (
         <ScrollView contentContainerStyle={styles.detailContent}>
           <View style={styles.categoryIntro}>
@@ -311,11 +300,12 @@ export default function GalleryScreen({ topClearance, user, language = 'en' }) {
       ) : (
         <ScrollView contentContainerStyle={styles.categoryGrid}>
           {CATEGORIES.map(category => {
-            const cover = DEMO_MEDIA.find(item => item.categoryId === category.id && item.type === 'image');
-            const itemCount = DEMO_MEDIA.filter(item => item.categoryId === category.id).length + remoteMedia.filter(item => item.categoryId === category.id).length;
+            const categoryItems = remoteMedia.filter(item => item.categoryId === category.id);
+            const cover = categoryItems.find(item => item.type === 'image');
+            const itemCount = categoryItems.length;
             return (
               <TouchableOpacity key={category.id} style={styles.categoryCard} onPress={() => setCategoryId(category.id)} activeOpacity={0.9}>
-                {cover ? <Image source={{ uri: cover.url }} style={styles.categoryCover} resizeMode="cover" /> : <View style={[styles.categoryCover, { backgroundColor: `${category.color}18` }]} />}
+                {cover?.url ? <Image source={{ uri: cover.url }} style={styles.categoryCover} resizeMode="cover" /> : <View style={[styles.categoryCover, { backgroundColor: `${category.color}18` }]} />}
                 <View style={[styles.categoryIcon, { backgroundColor: category.color }]}>
                   <Ionicons name={category.icon} size={20} color="#ffffff" />
                 </View>
@@ -355,7 +345,7 @@ const styles = StyleSheet.create({
   manageButton: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#059669', paddingHorizontal: 11, paddingVertical: 9, borderRadius: 10 },
   manageButtonText: { color: '#ffffff', fontSize: 11, fontWeight: '800' },
   categoryGrid: { padding: 14, gap: 12 },
-  categoryCard: { flexDirection: 'row', alignItems: 'center', gap: 11, backgroundColor: '#ffffff', borderRadius: 16, padding: 10, borderWidth: 1, borderColor: '#e2e8f0', overflow: 'hidden' },
+  categoryCard: { flexDirection: 'row', alignItems: 'center', gap: 11, backgroundColor: '#ffffff', borderRadius: 16, padding: 10, borderWidth: 1, borderColor: '#d1fae5', overflow: 'hidden' },
   categoryCover: { width: 76, height: 76, borderRadius: 11, backgroundColor: '#e2e8f0' },
   categoryIcon: { position: 'absolute', left: 60, top: 59, width: 28, height: 28, borderRadius: 9, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: '#ffffff' },
   categoryCopy: { flex: 1, marginLeft: 4 },
@@ -366,7 +356,7 @@ const styles = StyleSheet.create({
   categoryIntro: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
   categoryIntroText: { fontSize: 12, color: '#64748b', flex: 1 },
   mediaCount: { fontSize: 10, fontWeight: '700', color: '#059669' },
-  mediaCard: { backgroundColor: '#ffffff', borderRadius: 16, overflow: 'hidden', marginBottom: 12, borderWidth: 1, borderColor: '#e2e8f0' },
+  mediaCard: { backgroundColor: '#ffffff', borderRadius: 16, overflow: 'hidden', marginBottom: 12, borderWidth: 1, borderColor: '#d1fae5' },
   mediaImage: { width: '100%', height: 205, backgroundColor: '#e2e8f0' },
   video: { width: '100%', height: 220, backgroundColor: '#0f172a' },
   mediaCopy: { padding: 12 },
@@ -377,7 +367,7 @@ const styles = StyleSheet.create({
   mediaDescription: { fontSize: 11, color: '#64748b', marginTop: 3 },
   emptyText: { padding: 20, textAlign: 'center', color: '#64748b', fontSize: 13 },
   managerContent: { padding: 14, paddingBottom: 30 },
-  managerCard: { backgroundColor: '#ffffff', borderRadius: 16, padding: 15, borderWidth: 1, borderColor: '#e2e8f0' },
+  managerCard: { backgroundColor: '#ffffff', borderRadius: 16, padding: 15, borderWidth: 1, borderColor: '#d1fae5' },
   sectionHeading: { color: '#0f172a', fontWeight: '800', fontSize: 15, marginBottom: 14 },
   fieldLabel: { color: '#475569', fontSize: 10, fontWeight: '900', marginBottom: 7, marginTop: 11, letterSpacing: 0.4 },
   categoryChoices: { flexGrow: 0 },
@@ -385,7 +375,7 @@ const styles = StyleSheet.create({
   categoryChipActive: { backgroundColor: '#059669' },
   categoryChipText: { color: '#475569', fontSize: 10, fontWeight: '700' },
   categoryChipTextActive: { color: '#ffffff' },
-  input: { minHeight: 42, backgroundColor: '#f8fafc', borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 10, paddingHorizontal: 11, paddingVertical: 9, color: '#0f172a', fontSize: 12 },
+  input: { minHeight: 42, backgroundColor: '#f8fafc', borderWidth: 1, borderColor: '#a7f3d0', borderRadius: 10, paddingHorizontal: 11, paddingVertical: 9, color: '#0f172a', fontSize: 12 },
   captionInput: { minHeight: 68, textAlignVertical: 'top' },
   sourceTabs: { flexDirection: 'row', backgroundColor: '#f1f5f9', borderRadius: 10, padding: 3, marginBottom: 9 },
   sourceTab: { flex: 1, alignItems: 'center', paddingVertical: 9, borderRadius: 8 },

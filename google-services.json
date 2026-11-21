@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "798377244875",
+    "project_id": "chotpot-af0bd",
+    "storage_bucket": "chotpot-af0bd.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:798377244875:android:278c860bb2572ba42d034e",
+        "android_client_info": {
+          "package_name": "com.chotpot.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCjeIn53dmQ-PyppoNiv9n_zvixp9UQykY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

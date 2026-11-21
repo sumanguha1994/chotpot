@@ -41,9 +41,8 @@ export const FAQS = [
   },
   {
     category: 'Bookings / বুকিং',
-    q: ['Can I book an emergency cook for today or a week?', 'আজকের জন্য বা এক সপ্তাহের জন্য জরুরি রাঁধুনি বুক করা যাবে?'],
-    a: ['Yes. Choose Emergency Chef and select Today or One week, then enter meals, people, timing, and any food preferences.', 'হ্যাঁ। Emergency Chef বেছে Today বা One week নির্বাচন করে খাবার, লোকসংখ্যা, সময় এবং খাবারের পছন্দ লিখুন।']
-  },
+    q: ['Can I hire a cook for a day, a week or a month?', 'এক দিন, এক সপ্তাহ বা এক মাসের জন্য রাঁধুনি ভাড়া করা যাবে?'],
+    a: ['Yes. Choose Hire a Cook, select One day, One week or One month, then enter meals, number of people, food type and any cooking instructions.', 'হ্যাঁ। Hire a Cook বেছে এক দিন, এক সপ্তাহ বা এক মাস নির্বাচন করে খাবার, লোকসংখ্যা, খাবারের ধরন এবং রান্নার নির্দেশনা লিখুন।']},
   {
     category: 'Bookings / বুকিং',
     q: ['What information should I provide for a party chef?', 'পার্টি শেফ বুক করতে কী তথ্য দেব?'],
@@ -117,17 +116,22 @@ export const FAQS = [
   {
     category: 'Payments / পেমেন্ট',
     q: ['What is the free booking quota?', 'ফ্রি বুকিং কোটা কী?'],
-    a: ['The Wallet screen shows the monthly free-booking count available to your account. The app currently displays this as a demo quota.', 'Wallet স্ক্রিনে অ্যাকাউন্টের মাসিক ফ্রি বুকিং সংখ্যা দেখা যায়। অ্যাপে বর্তমানে এটি ডেমো কোটা হিসেবে দেখানো হয়।']
-  },
-  {
-    category: 'Payments / পেমেন্ট',
-    q: ['What does the VIP pass do?', 'VIP পাস কী করে?'],
-    a: ['The screen describes a pass for skipping platform fees, but purchases are currently a demo interaction. Confirm actual charges before paying.', 'স্ক্রিনে প্ল্যাটফর্ম ফি এড়ানোর পাস দেখানো হয়, তবে কেনাকাটাটি বর্তমানে ডেমো। টাকা দেওয়ার আগে প্রকৃত চার্জ নিশ্চিত করুন।']
+    a: ['The first three non-emergency bookings in each 30-day cycle from signup have no platform fee. Emergency bookings are exempt. After that, choose ₹3 per booking, ₹11 for up to four bookings in one day, or ₹99 for up to four bookings per day for 30 days. Payments are manually approved by an administrator.', 'সাইন আপ থেকে প্রতি ৩০ দিনের চক্রে প্রথম তিনটি অ-জরুরি বুকিংয়ে প্ল্যাটফর্ম ফি নেই। জরুরি বুকিং ছাড়প্রাপ্ত। এরপর প্রতি বুকিংয়ে ₹৩, দিনে সর্বোচ্চ চারটি বুকিংয়ের জন্য ₹১১, অথবা ৩০ দিনের জন্য প্রতিদিন সর্বোচ্চ চারটি বুকিংয়ের জন্য ₹৯৯ বেছে নিন। প্রশাসক পেমেন্ট হাতে যাচাই করবেন।']
   },
   {
     category: 'Orders & Help / অর্ডার ও সহায়তা',
     q: ['Where can I see my active requests?', 'চলমান অনুরোধ কোথায় দেখব?'],
     a: ['Open Orders from the bottom navigation bar to see active requests and their status.', 'চলমান অনুরোধ ও অবস্থা দেখতে নিচের নেভিগেশন থেকে Orders খুলুন।']
+  },
+  {
+    category: 'Orders & Help / অর্ডার ও সহায়তা',
+    q: ['What should I do if my booking status looks wrong or has not changed?', 'বুকিংয়ের অবস্থা ভুল মনে হলে বা আপডেট না হলে কী করব?'],
+    a: ['Open Orders to check the latest status. If it still looks wrong, contact the Help Desk and include your booking number.', 'সর্বশেষ অবস্থা দেখতে Orders খুলুন। তবুও ভুল মনে হলে বুকিং নম্বরসহ Help Desk-এ যোগাযোগ করুন।']
+  },
+  {
+    category: 'Orders & Help / অর্ডার ও সহায়তা',
+    q: ['How do booking notifications work?', 'বুকিংয়ের বিজ্ঞপ্তি কীভাবে কাজ করে?'],
+    a: ['Allow notifications to receive booking status and provider-assignment updates. Tap a notification to open that booking tracker. You can also check the status in Orders.', 'বুকিংয়ের অবস্থা ও প্রদানকারী নিয়োগের আপডেট পেতে বিজ্ঞপ্তির অনুমতি দিন। বিজ্ঞপ্তিতে চাপ দিলে সেই বুকিংয়ের ট্র্যাকার খুলবে। Orders থেকেও অবস্থা দেখতে পারবেন।']
   },
   {
     category: 'Orders & Help / অর্ডার ও সহায়তা',
@@ -142,7 +146,7 @@ export const FAQS = [
   {
     category: 'Orders & Help / অর্ডার ও সহায়তা',
     q: ['How can I call the Help Desk?', 'হেল্প ডেস্কে ফোন করব কীভাবে?'],
-    a: ['Open Help Desk and tap the call card. The displayed number is +91 98765 43210.', 'Help Desk খুলে কল কার্ডে চাপ দিন। দেখানো নম্বর +91 98765 43210।']
+    a: ['Open Help Desk and tap the call card. The displayed number is +91 81674 81272.', 'Help Desk খুলে কল কার্ডে চাপ দিন। দেখানো নম্বর +91 81674 81272।']
   },
   {
     category: 'Gallery / গ্যালারি',

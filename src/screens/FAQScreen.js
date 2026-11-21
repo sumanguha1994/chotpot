@@ -3,6 +3,7 @@ import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 
 import { Ionicons } from '@expo/vector-icons';
 import { FAQS } from '../data/faqs';
 import { tr } from '../config/localization';
+import KeyboardSafeScrollView from '../components/KeyboardSafeScrollView';
 
 export default function FAQScreen({ topClearance, language = 'en', onBack }) {
   const [search, setSearch] = useState('');
@@ -16,9 +17,9 @@ export default function FAQScreen({ topClearance, language = 'en', onBack }) {
       <TouchableOpacity onPress={onBack} style={styles.back}><Ionicons name="arrow-back" size={20} color="#0f172a" /></TouchableOpacity>
       <Text style={styles.title}>{tr(language, 'Frequently Asked Questions')}</Text>
     </View>
-    <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+    <KeyboardSafeScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <Text style={styles.intro}>{tr(language, 'Find answers about services, bookings, location, payments and your account.')}</Text>
-      <TextInput value={search} onChangeText={setSearch} placeholder={tr(language, 'Search questions')} style={styles.search} />
+      <TextInput value={search} onChangeText={setSearch} placeholder={tr(language, 'Search questions')} placeholderTextColor="#94a3b8" style={[styles.search, { color: '#111827', backgroundColor: '#FFFFFF' }]} />
       {visible.map(item => <View key={item.id} style={styles.card}>
         <TouchableOpacity style={styles.question} onPress={() => setExpanded(expanded === item.id ? null : item.id)}>
           <View style={{ flex: 1 }}><Text style={styles.category}>{item.category}</Text><Text style={styles.q}>{item.q[index]}</Text></View>
@@ -27,7 +28,7 @@ export default function FAQScreen({ topClearance, language = 'en', onBack }) {
         {expanded === item.id && <Text style={styles.answer}>{item.a[index]}</Text>}
       </View>)}
       {!visible.length && <Text style={styles.empty}>{tr(language, 'No matching questions. Try another search.')}</Text>}
-    </ScrollView>
+    </KeyboardSafeScrollView>
   </View>;
 }
 

@@ -1,0 +1,49 @@
+{
+  "expo": {
+    "name": "ChotPot Admin",
+    "slug": "chotpot-admin",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "scheme": "chotpot-admin",
+    "ios": {
+      "bundleIdentifier": "com.chotpot.admin"
+    },
+    "android": {
+      "package": "com.chotpot.admin",
+      "googleServicesFile": "./google-services.json",
+      "softwareKeyboardLayoutMode": "resize",
+      "permissions": [
+        "android.permission.POST_NOTIFICATIONS"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-notifications",
+        {
+          "color": "#059669",
+          "defaultChannel": "orders"
+        }
+      ],
+      "expo-font",
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Allow ChotPot Admin to access your photos.",
+          "savePhotosPermission": "Allow ChotPot Admin to save order images to your gallery.",
+          "isAccessMediaLocationEnabled": false,
+          "granularPermissions": [
+            "photo"
+          ]
+        }
+      ],
+      "./plugins/withAndroidPermissionCleanup.js"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "8a19d64c-765d-47e4-bb70-92fe3d72e5b9"
+      }
+    },
+    "owner": "sourabhnil"
+  }
+}

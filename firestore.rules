@@ -1,0 +1,375 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return signedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return signedIn() && request.auth.token.admin == true;
+    }
+
+    function isTerminalBooking(status) {
+      return status in ['Completed', 'Cancelled', 'Rejected', 'Delivered'];
+    }
+
+    function isAllowedService(formId, serviceName) {
+      return (formId == 'generalServiceRequest'
+          && serviceName in ['Ambulance', 'Hospital Aaya', 'Monthly Night Guard'])
+        || (formId == 'ambulance' && serviceName == 'Ambulance')
+        || (formId == 'hospitalAaya' && serviceName == 'Hospital Aaya')
+        || (formId == 'totoService' && serviceName == 'Toto Service')
+        || (formId == 'electrician' && serviceName == 'Electrician')
+        || (formId == 'plumber' && serviceName == 'Plumber')
+        || (formId == 'bathCleaner' && serviceName in ['Septic Tank Cleaner', 'Bathroom Cleaner'])
+        || (formId == 'masseur' && serviceName in ['Head & Body Massager', 'Masseur'])
+        || (formId == 'gasRefill' && serviceName == 'Gas Cylinder Refill')
+        || (formId == 'emergencyChef' && serviceName in ['Hire a Cook', 'Emergency Chef (Today / Week)'])
+        || (formId == 'partyChef' && serviceName == 'Party Chef')
+        || (formId == 'eventOnly' && serviceName == 'Event Support Only')
+        || (formId == 'driverOnly' && serviceName == 'Driver Only')
+        || (formId == 'carDriver' && serviceName == 'Car + Driver Rental')
+        || (formId == 'freshMarket' && serviceName == 'Fresh Vegetables & Fruit')
+        || (formId == 'meatMarket' && serviceName == 'Chicken, Fish & Meat')
+        || (formId == 'medicineMarket' && serviceName == 'Medicine & Pharmacy')
+        || (formId == 'pujaMarket' && serviceName == 'Puja Samagri')
+        || (formId == 'restaurantOrder' && serviceName == 'Nearby Restaurant')
+        || (formId == 'customMarket' && serviceName == 'Custom Market List');
+    }
+
+    function validCustomerBooking(bookingId) {
+      let data = request.resource.data;
+      let userId = request.auth.uid;
+      let profilePath = /databases/$(database)/documents/users/$(userId);
+      let lockPath = /databases/$(database)/documents/userActiveBookingLocks/$(userId);
+      let catalogPath = /databases/$(database)/documents/serviceCatalog/$(data.availabilityId);
+      let profile = get(profilePath).data;
+      let profileAfter = getAfter(profilePath).data;
+      let activePlan = profile.get('activeBookingPlan', {});
+      let activePlanAfter = profileAfter.get('activeBookingPlan', {});
+      let lock = getAfter(lockPath).data;
+      let exempt = data.serviceName in ['Ambulance'];
+      return exists(profilePath)
+        && profile.get('accountDisabled', false) != true
+        && data.keys().hasOnly([
+          'id', 'orderNumber', 'userId', 'userName', 'userPhone', 'userAddress',
+          'type', 'formId', 'availabilityId', 'serviceName', 'serviceHours',
+          'availability', 'serviceChargePerCylinder', 'serviceChargeEstimate',
+          'quotaExempt', 'prioritySurchargePercentRange', 'serviceLocation',
+          'workScope', 'answers', 'marketItems', 'estimatedBudget', 'medicinePhoto', 'slipPhoto',
+          'priceStatus', 'totalAmount', 'platformFeeAmount', 'platformFeeStatus',
+          'freeQuotaCycleNumber', 'freeQuotaConsumed', 'freeQuotaConsumedCycleNumber',
+          'freeQuotaConsumedAt',
+          'freeQuotaConsumptionPolicyVersion', 'bookingPlanType', 'planUsageDayKey',
+          'planQuotaConsumed', 'status', 'assignmentStatus',
+          'assignedProvider', 'partnerName', 'partnerPhone', 'partnerRole',
+          'partnerVehicle', 'createdAt', 'createdAtServer', 'statusHistory'
+        ])
+        && data.id == bookingId
+        && data.orderNumber is string
+        && data.userId == userId
+        && data.userName is string
+        && data.userPhone is string
+        && data.userAddress is string
+        && data.formId is string
+        && data.serviceName is string
+        && isAllowedService(data.formId, data.serviceName)
+        && data.availabilityId == (data.formId == 'generalServiceRequest'
+          ? (data.serviceName == 'Ambulance' ? 'ambulance'
+              : data.serviceName == 'Hospital Aaya' ? 'hospitalAaya'
+                : data.serviceName == 'Monthly Night Guard' ? 'nightGuard' : data.formId)
+          : data.formId)
+        && (!exists(catalogPath) || get(catalogPath).data.get('visible', true) != false)
+        && data.serviceLocation is map
+        && data.serviceLocation.latitude is number
+        && data.serviceLocation.latitude >= -90
+        && data.serviceLocation.latitude <= 90
+        && data.serviceLocation.longitude is number
+        && data.serviceLocation.longitude >= -180
+        && data.serviceLocation.longitude <= 180
+        && data.serviceLocation.withinServiceArea == true
+        && data.answers is map
+        && data.marketItems is list
+        && data.totalAmount == null
+        && data.priceStatus == 'Quote required'
+        && data.freeQuotaConsumed == (data.platformFeeStatus == 'free')
+        && (data.platformFeeStatus != 'free'
+          || (data.freeQuotaConsumedCycleNumber == data.freeQuotaCycleNumber
+            && data.freeQuotaConsumedAt == request.time
+            && profileAfter.get('freeQuotaCycleNumber', 0) == data.freeQuotaCycleNumber
+            && profileAfter.get('freeBookingsLeft', 3) == (
+              profile.get('freeQuotaCycleNumber', 0) == data.freeQuotaCycleNumber
+                ? profile.get('freeBookingsLeft', 3) - 1 : 2
+            )))
+        && data.freeQuotaConsumptionPolicyVersion == 2
+        && data.bookingPlanType is string
+        && data.planQuotaConsumed is bool
+        && data.assignedProvider == null
+        && data.partnerName == null
+        && data.partnerPhone == null
+        && data.assignmentStatus == 'unassigned'
+        && data.createdAtServer == request.time
+        && data.statusHistory is list
+        && data.statusHistory.size() == 1
+        && data.statusHistory[0].status == data.status
+        && data.freeQuotaCycleNumber is int
+        && data.freeQuotaCycleNumber >= 0
+        && data.quotaExempt == exempt
+        && ((exempt && data.platformFeeStatus == 'exempt' && data.platformFeeAmount == 0)
+          || (!exempt && data.platformFeeStatus == 'required' && data.platformFeeAmount == 3
+            && data.bookingPlanType == 'none' && data.planQuotaConsumed == false)
+          || (!exempt && data.platformFeeStatus == 'free'
+            && profile.get('freeBookingsLeft', 3) is int
+            && profile.get('freeBookingsLeft', 3) > 0
+            && data.platformFeeAmount == 0
+            && data.bookingPlanType == 'none'
+            && data.planQuotaConsumed == false)
+          || (!exempt && data.platformFeeStatus == 'subscription'
+            && data.bookingPlanType == activePlan.get('type', '')
+            && data.bookingPlanType in ['daily', 'monthly']
+            && data.planUsageDayKey is string
+            && activePlan.get('expiresAt', request.time) > request.time
+            && activePlanAfter.get('usageDayKey', '') == data.planUsageDayKey
+            && activePlanAfter.get('usageCount', 0) == (activePlan.get('usageDayKey', '') == data.planUsageDayKey
+              ? activePlan.get('usageCount', 0) + 1 : 1)
+            && activePlanAfter.get('usageCount', 0) <= 4
+            && activePlanAfter.get('lastBookingId', '') == bookingId
+            && data.planQuotaConsumed == true
+            && data.platformFeeAmount == 0))
+        && data.status == (data.platformFeeStatus == 'required'
+          ? 'Awaiting platform payment'
+          : 'Pending admin confirmation')
+        && lock.uid == userId
+        && lock.bookingId == bookingId
+        && lock.updatedAt == request.time;
+    }
+
+    function validActiveBookingLock(userId) {
+      let data = request.resource.data;
+      let bookingPath = /databases/$(database)/documents/bookings/$(data.bookingId);
+      let booking = getAfter(bookingPath).data;
+      return data.keys().hasOnly(['uid', 'bookingId', 'updatedAt'])
+        && data.uid == userId
+        && data.bookingId is string
+        && data.updatedAt == request.time
+        && booking.userId == userId;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if isOwner(userId)
+        && request.resource.data.uid == userId
+        && request.resource.data.keys().hasOnly([
+          'uid', 'name', 'phone', 'phoneVerified', 'authProvider', 'address',
+          'freeBookingsLeft', 'freeQuotaCycleNumber', 'isDemo', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.freeBookingsLeft == 3
+        && (!request.resource.data.keys().hasAny(['freeQuotaCycleNumber'])
+          || request.resource.data.freeQuotaCycleNumber == 0);
+      allow update: if isAdmin() || (isOwner(userId)
+        && request.resource.data.uid == userId
+        && (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'address', 'updatedAt'])
+          || (request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'freeBookingsLeft', 'freeQuotaCycleNumber', 'freeQuotaLastBookingId', 'updatedAt'
+            ])
+            && request.resource.data.freeQuotaLastBookingId is string
+            && getAfter(/databases/$(database)/documents/bookings/$(request.resource.data.freeQuotaLastBookingId)).data.userId == userId
+            && getAfter(/databases/$(database)/documents/bookings/$(request.resource.data.freeQuotaLastBookingId)).data.freeQuotaConsumed == true
+            && request.resource.data.freeQuotaCycleNumber == getAfter(/databases/$(database)/documents/bookings/$(request.resource.data.freeQuotaLastBookingId)).data.freeQuotaCycleNumber
+            && request.resource.data.freeBookingsLeft == (
+              resource.data.get('freeQuotaCycleNumber', 0) == request.resource.data.freeQuotaCycleNumber
+                ? resource.data.get('freeBookingsLeft', 3) - 1 : 2
+            ))
+          || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activeBookingPlan', 'updatedAt'])
+            && request.resource.data.activeBookingPlan.diff(resource.data.activeBookingPlan).affectedKeys().hasOnly([
+              'usageDayKey', 'usageCount', 'usageWindowStartedAt', 'lastBookingId'
+            ])
+            && request.resource.data.activeBookingPlan.type == resource.data.activeBookingPlan.type
+            && request.resource.data.activeBookingPlan.expiresAt == resource.data.activeBookingPlan.expiresAt
+            && request.resource.data.activeBookingPlan.usageDayKey is string
+            && request.resource.data.activeBookingPlan.usageCount is int
+            && request.resource.data.activeBookingPlan.usageCount == (
+              request.resource.data.activeBookingPlan.usageDayKey == resource.data.activeBookingPlan.usageDayKey
+                ? resource.data.activeBookingPlan.usageCount + 1 : 1
+            )
+            && (request.resource.data.activeBookingPlan.usageDayKey == resource.data.activeBookingPlan.usageDayKey
+              || resource.data.activeBookingPlan.usageWindowStartedAt == null
+              || resource.data.activeBookingPlan.usageWindowStartedAt + duration.value(24, 'h') <= request.time)
+            && (request.resource.data.activeBookingPlan.usageDayKey == resource.data.activeBookingPlan.usageDayKey
+              ? request.resource.data.activeBookingPlan.usageWindowStartedAt == resource.data.activeBookingPlan.usageWindowStartedAt
+              : request.resource.data.activeBookingPlan.usageWindowStartedAt == request.time)
+            && request.resource.data.activeBookingPlan.lastBookingId is string
+            && getAfter(/databases/$(database)/documents/bookings/$(request.resource.data.activeBookingPlan.lastBookingId)).data.userId == userId
+            && getAfter(/databases/$(database)/documents/bookings/$(request.resource.data.activeBookingPlan.lastBookingId)).data.planQuotaConsumed == true
+          )
+        ));
+      allow delete: if isOwner(userId) || isAdmin();
+    }
+
+    match /phoneNumberClaims/{phone} {
+      allow get: if signedIn() && (
+        !exists(/databases/$(database)/documents/phoneNumberClaims/$(phone)) ||
+        resource.data.uid == request.auth.uid
+      );
+      allow list: if false;
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /bookings/{bookingId} {
+      allow get, list: if isAdmin() || (signedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isAdmin() || (signedIn() && validCustomerBooking(bookingId));
+      allow update: if isAdmin() || (signedIn()
+        && resource.data.userId == request.auth.uid
+        && resource.data.hiddenFromUser != true
+        && request.resource.data.hiddenFromUser == true
+        && request.resource.data.hiddenAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['hiddenFromUser', 'hiddenAt']))
+        || (signedIn()
+          && resource.data.userId == request.auth.uid
+          && !isTerminalBooking(resource.data.status)
+          && (resource.data.get('assignedProvider', null) is map
+            || (resource.data.get('partnerName', '') is string && resource.data.get('partnerName', '').size() > 0))
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'liveLocation', 'locationSharingEnabled', 'locationSharingUpdatedAt'
+          ])
+          && request.resource.data.locationSharingEnabled == true
+          && request.resource.data.locationSharingUpdatedAt == request.time
+          && request.resource.data.liveLocation is map
+          && request.resource.data.liveLocation.keys().hasOnly([
+            'latitude', 'longitude', 'accuracyMeters', 'updatedAt'
+          ])
+          && request.resource.data.liveLocation.latitude is number
+          && request.resource.data.liveLocation.latitude >= -90
+          && request.resource.data.liveLocation.latitude <= 90
+          && request.resource.data.liveLocation.longitude is number
+          && request.resource.data.liveLocation.longitude >= -180
+          && request.resource.data.liveLocation.longitude <= 180
+          && (request.resource.data.liveLocation.accuracyMeters == null
+            || (request.resource.data.liveLocation.accuracyMeters is number
+              && request.resource.data.liveLocation.accuracyMeters >= 0))
+          && request.resource.data.liveLocation.updatedAt == request.time)
+        || (signedIn()
+          && resource.data.userId == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'locationSharingEnabled', 'locationSharingStoppedAt'
+          ])
+          && request.resource.data.locationSharingEnabled == false
+          && request.resource.data.locationSharingStoppedAt == request.time);
+      allow delete: if isAdmin();
+    }
+
+    match /userActiveBookingLocks/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if false;
+      allow create: if isAdmin() || (isOwner(userId) && validActiveBookingLock(userId));
+      allow update: if isAdmin() || (isOwner(userId) && validActiveBookingLock(userId));
+      allow delete: if isAdmin() || (isOwner(userId)
+        && !existsAfter(/databases/$(database)/documents/users/$(userId)));
+    }
+
+    match /userLocations/{userId} {
+      allow get, create, update: if isOwner(userId);
+      allow list: if false;
+      allow delete: if isOwner(userId) || isAdmin();
+    }
+
+    match /reviews/{reviewId} {
+      allow get, list: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.keys().hasOnly(['userId', 'userName', 'rating', 'review', 'createdAt']);
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'adminResponse', 'adminResponseBy', 'adminResponseAt'
+        ]);
+      allow delete: if isAdmin() || (signedIn() && resource.data.userId == request.auth.uid);
+    }
+
+    match /complaints/{complaintId} {
+      allow create: if signedIn() && request.resource.data.userId == request.auth.uid;
+      allow get, list: if isAdmin() || (signedIn() && resource.data.userId == request.auth.uid);
+      allow update: if isAdmin();
+      allow delete: if isAdmin() || (signedIn() && resource.data.userId == request.auth.uid);
+    }
+
+    match /paymentRequests/{requestId} {
+      allow get: if isAdmin() || (signedIn() && requestId.matches('^' + request.auth.uid + '_.*$'));
+      allow list: if isAdmin() || (signedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isAdmin() || (signedIn()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.amount in [3, 11, 99]
+        && request.resource.data.planType in ['per_booking', 'daily', 'monthly']
+        && ((request.resource.data.planType == 'per_booking' && request.resource.data.amount == 3)
+          || (request.resource.data.planType == 'daily' && request.resource.data.amount == 11)
+          || (request.resource.data.planType == 'monthly' && request.resource.data.amount == 99))
+        && request.resource.data.transactionId is string);
+      allow update: if isAdmin() || (signedIn()
+        && resource.data.userId == request.auth.uid
+        && resource.data.status == 'rejected'
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.amount in [3, 11, 99]
+        && request.resource.data.planType in ['per_booking', 'daily', 'monthly']
+        && ((request.resource.data.planType == 'per_booking' && request.resource.data.amount == 3)
+          || (request.resource.data.planType == 'daily' && request.resource.data.amount == 11)
+          || (request.resource.data.planType == 'monthly' && request.resource.data.amount == 99))
+        && request.resource.data.transactionId is string);
+      allow delete: if isAdmin() || (signedIn() && resource.data.userId == request.auth.uid);
+    }
+
+    match /allTimeBoys/{boyId} {
+      allow get, list, create, update, delete: if isAdmin();
+    }
+
+    match /galleryMedia/{mediaId} {
+      allow get, list: if signedIn();
+      allow create: if isAdmin();
+      allow update: if isAdmin();
+      allow delete: if isAdmin() || (signedIn() && resource.data.createdBy == request.auth.uid);
+    }
+
+    match /appSettings/{settingId} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /providers/{providerId} {
+      allow get, list, create, update, delete: if isAdmin();
+    }
+
+    match /serviceAvailability/{categoryId} {
+      allow get, list: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    match /serviceCatalog/{categoryId} {
+      allow get, list: if signedIn();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /userNotificationTokens/{userId}/tokens/{tokenId} {
+      allow get, list, create, update, delete: if isOwner(userId);
+    }
+
+    match /adminNotificationTokens/{tokenId} {
+      allow get: if isAdmin() && resource.data.uid == request.auth.uid;
+      allow list: if false;
+      allow create: if isAdmin() && request.resource.data.uid == request.auth.uid;
+      allow update: if isAdmin()
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == request.auth.uid;
+      allow delete: if isAdmin() && resource.data.uid == request.auth.uid;
+    }
+  }
+}

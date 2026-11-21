@@ -1,1 +1,11 @@
 node_modules
+.expo/
+dist
+web-build
+coverage
+.env
+.env.*
+!.env.example
+*service-account*.json
+*firebase-adminsdk*.json
+serviceAccount*.json

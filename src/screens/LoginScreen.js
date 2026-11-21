@@ -1,149 +1,190 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { db } from '../config/firebase';
-import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, Image, KeyboardAvoidingView, ScrollView, Platform } from 'react-native';
+import { auth, db, firebaseConfigured } from '../config/firebase';
+import { doc, runTransaction, serverTimestamp } from 'firebase/firestore';
+import { signInAnonymously } from 'firebase/auth';
 import { tr } from '../config/localization';
+import KeyboardSafeScrollView from '../components/KeyboardSafeScrollView';
 
 export default function LoginScreen({ onLogin, language = 'en', onLanguageChange }) {
-  const [phone, setPhone] = useState('9876543210');
-  const [otpSent, setOtpSent] = useState(false);
-  const [otp, setOtp] = useState('1234');
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const t = value => tr(language, value);
 
-  const handleSendOtp = () => {
-    if (phone.length < 10) return Alert.alert(t('Invalid Number'), t('Please enter a valid 10-digit mobile number.'));
-    setOtpSent(true);
-    Alert.alert(t('OTP Sent'), t('Use Demo OTP: 1234'));
-  };
+  const handleContinue = async () => {
+    const normalizedPhone = phone.replace(/\D/g, '');
+    if (!name.trim()) return Alert.alert(t('Required'), t('Please enter your name.'));
+    if (normalizedPhone.length !== 10) return Alert.alert(t('Invalid Number'), t('Please enter a valid 10-digit mobile number.'));
+    if (!firebaseConfigured) {
+      return Alert.alert(t('Firebase setup required'), t('Add your Firebase project configuration and enable Anonymous sign-in before continuing.'));
+    }
 
-  const handleVerify = async () => {
-    if (otp !== '1234') return Alert.alert(t('Wrong OTP'), t('Please enter 1234 for demo login.'));
-    const uid = 'user_' + phone;
-    const userData = {
-      uid,
-      name: 'Suman Guha Neogi',
-      phone: '+91 ' + phone,
-      address: 'Jhargram / Kolkata, West Bengal',
-      freeBookingsLeft: 3,
-      isDemo: false
-    };
-    let isAdmin = false;
-    const userRef = doc(db, 'users', uid);
+    setSubmitting(true);
     try {
-      const existingUser = await getDoc(userRef);
-      isAdmin = existingUser.data()?.role === 'admin';
-    } catch (e) {}
-    try {
-      await setDoc(userRef, { ...userData, updatedAt: serverTimestamp() }, { merge: true });
-    } catch (e) {}
-    onLogin({ ...userData, isAdmin });
+      const credential = auth.currentUser
+        ? { user: auth.currentUser }
+        : await signInAnonymously(auth);
+      const uid = credential.user.uid;
+      const userRef = doc(db, 'users', uid);
+      const phoneClaimRef = doc(db, 'phoneNumberClaims', `91${normalizedPhone}`);
+      let userData;
+
+      await runTransaction(db, async transaction => {
+        const existingUser = await transaction.get(userRef);
+        const existingClaim = await transaction.get(phoneClaimRef);
+        const existingData = existingUser.data() || {};
+        if (existingData.accountDisabled === true) {
+          const disabledError = new Error('This account has been disabled by ChotPot support. Contact the Help Desk for assistance.');
+          disabledError.code = 'account/disabled';
+          throw disabledError;
+        }
+        const existingDigits = String(existingData.phone || '').replace(/\D/g, '');
+        if (existingDigits && !existingDigits.endsWith(normalizedPhone)) {
+          throw new Error(t('This account is already linked to a different phone number. Contact the Help Desk if you need to correct it.'));
+        }
+        if (existingClaim.exists() && existingClaim.data().uid !== uid) {
+          throw new Error(t('This phone number is already linked to another account.'));
+        }
+
+        userData = {
+          uid,
+          name: existingData.name || name.trim(),
+          phone: existingData.phone || '+91 ' + normalizedPhone,
+          phoneVerified: false,
+          authProvider: 'anonymous',
+          address: existingData.address || '',
+          freeBookingsLeft: existingData.freeBookingsLeft ?? 3,
+          ...(existingData.freeQuotaCycleNumber != null ? { freeQuotaCycleNumber: existingData.freeQuotaCycleNumber } : {}),
+          createdAt: existingData.createdAt || new Date(),
+          isDemo: false
+        };
+        if (!existingClaim.exists()) transaction.set(phoneClaimRef, { uid });
+        transaction.set(userRef, {
+          ...userData,
+          createdAt: existingData.createdAt || serverTimestamp(),
+          updatedAt: serverTimestamp()
+        }, { merge: true });
+      });
+
+      onLogin(userData);
+    } catch (error) {
+      const message = ['auth/operation-not-allowed', 'auth/admin-restricted-operation'].includes(error.code)
+        ? t('Anonymous sign-in is disabled. In Firebase Console, open Authentication > Sign-in method, enable Anonymous, and save.')
+        : error.code === 'account/disabled'
+          ? error.message
+        : error.code === 'permission-denied'
+          ? t('This phone number may already be linked to another account, or phone-number claim rules are not enabled in Firestore.')
+          : error.message || t('Please check your connection and Firebase setup, then try again.');
+      Alert.alert(t('Could not continue'), message);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
-    <View style={styles.container}>
-      <View>
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      style={{ flex: 1, backgroundColor: '#ffffff' }}
+    >
+      <KeyboardSafeScrollView
+        contentContainerStyle={styles.scrollContent}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        showsVerticalScrollIndicator={false}
+      >
         <View style={styles.languageRow}>{[['en', 'English'], ['bn', 'বাংলা']].map(([value, label]) => <TouchableOpacity key={value} onPress={() => onLanguageChange?.(value)} style={[styles.languageBtn, language === value && styles.languageBtnActive]}><Text style={[styles.languageText, language === value && styles.languageTextActive]}>{label}</Text></TouchableOpacity>)}</View>
         <View style={styles.logoBox}>
-          <Ionicons name="flash" size={32} color="#ffffff" />
+          <Image source={require('../../assets/logo-mark.png')} style={styles.logoMark} resizeMode="contain" />
         </View>
-        <Text style={styles.title}>ChotPot</Text>
-        <Text style={styles.subtitle}>{language === 'bn' ? 'ইলেকট্রিশিয়ান, প্লাম্বার, চালক/গাড়ি ভাড়া এবং বাজার ডেলিভারি — দ্রুত পরিষেবা!' : 'Electrician, Plumber, Driver/Car Rental & Go-To-Market Bajar — 30 to 60 min-e available!'}</Text>
-
-        {!otpSent ? (
-          <View style={styles.form}>
-            <Text style={styles.label}>{t('MOBILE NUMBER')}</Text>
-            <View style={styles.inputRow}>
-              <Text style={styles.prefix}>+91</Text>
-              <TextInput
-                style={styles.input}
-                keyboardType="phone-pad"
-                maxLength={10}
-                value={phone}
-                onChangeText={setPhone}
-                placeholder={t('Enter 10-digit number')}
-              />
-            </View>
-            <TouchableOpacity style={styles.primaryBtn} onPress={handleSendOtp}>
-              <Text style={styles.primaryBtnText}>{t('Get OTP →')}</Text>
-            </TouchableOpacity>
+        <View style={styles.promoCard}>
+          <View style={styles.promoRow}>
+            <Text style={styles.promoBadge}>{language === 'bn' ? 'প্রতি ৩০ দিনে ৩টি বুকিং ফ্রি' : '3 FREE BOOKINGS / 30 DAYS'}</Text>
+            <Text style={styles.promoText}>{language === 'bn' ? '₹০ প্ল্যাটফর্ম ফি' : '₹0 Platform Fee'}</Text>
           </View>
-        ) : (
-          <View style={styles.form}>
-            <View style={styles.otpBanner}>
-              <Text style={styles.otpBannerText}>{t('OTP sent to +91')} {phone} ({t('Use 1234')})</Text>
-              <TouchableOpacity onPress={() => setOtpSent(false)}>
-                <Text style={styles.editLink}>{t('Edit')}</Text>
-              </TouchableOpacity>
-            </View>
-            <Text style={styles.label}>{t('ENTER 4-DIGIT OTP')}</Text>
+          <Text style={styles.title}>
+            {language === 'bn'
+              ? 'ইলেকট্রিশিয়ান, শেফ, ক্লিনার বা দৈনিক বাজার — এক ক্লিকেই!'
+              : 'Electrician, Chef, Cleaner ba Daily Bajar — sob ek click-e!'}
+          </Text>
+          <Text style={styles.subtitle}>
+            {language === 'bn'
+              ? 'বিশ্বস্ত স্থানীয় পরিষেবা আপনার দরজায় ৩০–৬০ মিনিটে। কোনো লুকানো সাবস্ক্রিপশন নেই।'
+              : 'Trusted local pros at your doorstep in 30–60 mins. No hidden subscription required.'}
+          </Text>
+        </View>
+
+        <View style={styles.form}>
+          <Text style={styles.label}>{t('FULL NAME')}</Text>
+          <TextInput
+            style={styles.nameInput}
+            value={name}
+            onChangeText={setName}
+            placeholder={t('Enter your name')}
+            placeholderTextColor="#94a3b8"
+            autoCapitalize="words"
+            maxLength={80}
+          />
+          <Text style={styles.label}>{t('MOBILE NUMBER')}</Text>
+          <View style={styles.inputRow}>
+            <Text style={styles.prefix}>+91</Text>
             <TextInput
-              style={styles.otpInput}
-              keyboardType="number-pad"
-              maxLength={4}
-              value={otp}
-              onChangeText={setOtp}
+              style={styles.input}
+              keyboardType="phone-pad"
+              maxLength={10}
+              value={phone}
+              onChangeText={setPhone}
+              placeholder={t('Enter 10-digit number')}
             />
-            <TouchableOpacity style={styles.primaryBtn} onPress={handleVerify}>
-              <Text style={styles.primaryBtnText}>{t('Verify & Continue')}</Text>
-            </TouchableOpacity>
           </View>
-        )}
-      </View>
+          <TouchableOpacity style={[styles.primaryBtn, submitting && styles.primaryBtnDisabled]} onPress={handleContinue} disabled={submitting}>
+            <Text style={styles.primaryBtnText}>{submitting ? t('Connecting...') : t('Continue without OTP →')}</Text>
+          </TouchableOpacity>
+          <Text style={styles.authNote}>{t('Your phone number is not verified. This guest account cannot be recovered if you log out or uninstall the app.')}</Text>
+        </View>
 
-      <View>
-        <TouchableOpacity
-          style={styles.demoBtn}
-          onPress={() => onLogin({
-            uid: 'demo_user',
-            name: 'Suman Guha Neogi',
-            phone: '+91 9876543210',
-            address: 'Jhargram / Kolkata, West Bengal',
-            isDemo: true
-          })}
-        >
-          <Ionicons name="rocket" size={18} color="#fbbf24" />
-          <Text style={styles.demoBtnText}>{t('Instant Demo Login')}</Text>
-        </TouchableOpacity>
-        <Text style={styles.footerNote}>{language === 'bn' ? 'প্রতি মাসে প্রথম ৩টি পরিষেবায় প্ল্যাটফর্ম ফি ₹০।' : 'First 3 services every month have ₹0 Platform Fee.'}</Text>
-      </View>
-    </View>
+        <View style={{ marginTop: 20 }}>
+          <Text style={styles.footerNote}>{language === 'bn' ? 'প্রতি ৩০ দিনের চক্রে প্রথম ৩টি অ-জরুরি বুকিংয়ে প্ল্যাটফর্ম ফি ₹০।' : 'First 3 non-emergency bookings in each 30-day signup cycle have no platform fee. Emergencies are exempt.'}</Text>
+        </View>
+      </KeyboardSafeScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#ffffff', padding: 24, justifyContent: 'space-between' },
+  scrollContent: { flexGrow: 1, backgroundColor: '#ffffff', padding: 24, paddingTop: 4, paddingBottom: 60, justifyContent: 'space-between' },
   logoBox: {
     width: 64, height: 64, borderRadius: 18, backgroundColor: '#059669',
-    alignItems: 'center', justifyContent: 'center', marginTop: 12, marginBottom: 16
+    alignItems: 'center', justifyContent: 'center', marginTop: 2, marginBottom: 10
   },
-  title: { fontSize: 30, fontWeight: '800', color: '#0f172a' },
-  subtitle: { fontSize: 13, color: '#64748b', marginTop: 4, lineHeight: 19 },
-  form: { marginTop: 28 },
+  logoMark: { width: 68, height: 68, borderRadius: 18, borderWidth: 2, borderColor: '#ffffff' },
+  promoCard: { borderWidth: 1, borderColor: '#a7f3d0', borderRadius: 24, backgroundColor: '#f0fdf9', padding: 12 },
+  promoRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 16 },
+  promoBadge: { overflow: 'hidden', backgroundColor: '#059669', color: '#ffffff', fontSize: 11, fontWeight: '800', paddingHorizontal: 12, paddingVertical: 5, borderRadius: 16 },
+  promoText: { color: '#065f46', fontSize: 12, fontWeight: '600' },
+  title: { fontSize: 24, fontWeight: '800', color: '#0f172a', lineHeight: 30 },
+  subtitle: { fontSize: 14, color: '#64748b', marginTop: 8, lineHeight: 23 },
+  serviceRow: { flexDirection: 'row', gap: 8, borderTopWidth: 1, borderTopColor: '#d1fae5', marginTop: 20, paddingTop: 14 },
+  serviceTile: { flex: 1, minHeight: 30, alignItems: 'center', justifyContent: 'center', backgroundColor: '#f8fffc', borderRadius: 14, paddingVertical: 10 },
+  serviceIcon: { fontSize: 12, marginBottom: 5 },
+  serviceLabel: { color: '#0f172a', fontSize: 11, fontWeight: '700', textAlign: 'center' },
+  form: { marginTop: 20 },
   label: { fontSize: 11, fontWeight: '800', color: '#64748b', marginBottom: 6, letterSpacing: 0.5 },
+  nameInput: {
+    borderWidth: 1.5, borderColor: '#a7f3d0', borderRadius: 14, paddingHorizontal: 14,
+    paddingVertical: 12, fontSize: 15, fontWeight: '600', color: '#0f172a',
+    backgroundColor: '#f8fafc', marginBottom: 16
+  },
   inputRow: {
-    flexDirection: 'row', alignItems: 'center', borderWidth: 1.5, borderColor: '#cbd5e1',
+    flexDirection: 'row', alignItems: 'center', borderWidth: 1.5, borderColor: '#a7f3d0',
     borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12, backgroundColor: '#f8fafc', marginBottom: 16
   },
   prefix: { fontWeight: '800', color: '#334155', paddingRight: 10, borderRightWidth: 1, borderRightColor: '#cbd5e1' },
   input: { flex: 1, paddingLeft: 10, fontSize: 16, fontWeight: '700', color: '#0f172a' },
-  otpBanner: {
-    flexDirection: 'row', justifyContent: 'space-between', backgroundColor: '#ecfdf5',
-    padding: 12, borderRadius: 12, marginBottom: 16, borderWidth: 1, borderColor: '#a7f3d0'
-  },
-  otpBannerText: { fontSize: 12, color: '#065f46', fontWeight: '600' },
-  editLink: { fontSize: 12, color: '#059669', fontWeight: '800', textDecorationLine: 'underline' },
-  otpInput: {
-    borderWidth: 1.5, borderColor: '#cbd5e1', borderRadius: 14, paddingVertical: 12,
-    textAlign: 'center', fontSize: 24, fontWeight: '800', letterSpacing: 14, backgroundColor: '#f8fafc', marginBottom: 16
-  },
   primaryBtn: { backgroundColor: '#059669', paddingVertical: 15, borderRadius: 14, alignItems: 'center' },
+  primaryBtnDisabled: { opacity: 0.6 },
   primaryBtnText: { color: '#ffffff', fontWeight: '800', fontSize: 15 },
-  demoBtn: {
-    backgroundColor: '#0f172a', paddingVertical: 15, borderRadius: 14,
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8
-  },
-  demoBtnText: { color: '#ffffff', fontWeight: '800', fontSize: 14 },
+  authNote: { textAlign: 'center', fontSize: 10, color: '#b45309', marginTop: 10, lineHeight: 15 },
   footerNote: { textAlign: 'center', fontSize: 11, color: '#94a3b8', marginTop: 12 }
   ,languageRow: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 2, marginBottom: 6 }, languageBtn: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10, backgroundColor: '#f1f5f9' }, languageBtnActive: { backgroundColor: '#ecfdf5' }, languageText: { color: '#64748b', fontSize: 12, fontWeight: '700' }, languageTextActive: { color: '#047857' }
 });

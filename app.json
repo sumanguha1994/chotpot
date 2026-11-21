@@ -4,16 +4,31 @@
     "slug": "chotpot-app",
     "version": "1.0.0",
     "orientation": "portrait",
+    "icon": "./assets/logo-mark.png",
     "userInterfaceStyle": "light",
     "assetBundlePatterns": [
       "**/*"
     ],
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.chotpot.app"
+      "bundleIdentifier": "com.chotpot.app",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
     },
     "android": {
-      "package": "com.chotpot.app"
+      "package": "com.chotpot.app",
+      "googleServicesFile": "./google-services.json",
+      "softwareKeyboardLayoutMode": "resize",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/logo-mark.png",
+        "backgroundColor": "#059669"
+      },
+      "permissions": [
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.POST_NOTIFICATIONS"
+      ]
     },
     "plugins": [
       "expo-status-bar",
@@ -23,7 +38,22 @@
           "locationWhenInUsePermission": "Allow ChotPot to check whether your pickup location is within 20 km of Jhargram and share it with your service request."
         }
       ],
-      "expo-video"
-    ]
+      "expo-video",
+      [
+        "expo-notifications",
+        {
+          "color": "#059669",
+          "defaultChannel": "orders"
+        }
+      ],
+      "expo-font",
+      "./plugins/withAndroidPermissionCleanup.js"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "b2a4d6e1-7869-4928-afe8-451fa5a448f3"
+      }
+    },
+    "owner": "sourabhnil"
   }
 }

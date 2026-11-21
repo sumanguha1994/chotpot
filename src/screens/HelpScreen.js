@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { View, Text, ScrollView, TextInput, TouchableOpacity, StyleSheet, Alert, Linking } from 'react-native';
+import { View, Text, ScrollView, TextInput, TouchableOpacity, StyleSheet, Alert, Linking, KeyboardAvoidingView, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { db } from '../config/firebase';
 import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
 import { tr } from '../config/localization';
+import KeyboardSafeScrollView from '../components/KeyboardSafeScrollView';
 import * as ImagePicker from 'expo-image-picker';
 
 export default function HelpScreen({ topClearance, user, orders, language = 'en', onBack }) {
@@ -16,7 +17,7 @@ export default function HelpScreen({ topClearance, user, orders, language = 'en'
   const [callbackTime, setCallbackTime] = useState('Any time');
   const [evidence, setEvidence] = useState(null);
 
-  const complaintCategories = ['Service delay', 'Provider conduct', 'Price or payment', 'Missing or incorrect items', 'Safety concern', 'Other'];
+  const complaintCategories = ['Service delay', 'Order status or assignment', 'Notifications or app issue', 'Provider conduct', 'Price or payment', 'Missing or incorrect items', 'Safety concern', 'Other'];
   const chooseEvidence = async () => {
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) return Alert.alert(t('Photo access needed'), t('Allow photo library access to attach evidence.'));
@@ -41,11 +42,15 @@ export default function HelpScreen({ topClearance, user, orders, language = 'en'
     };
     try {
       await addDoc(collection(db, 'complaints'), { ...data, createdAt: serverTimestamp() });
-    } catch (e) {}
+    } catch (error) {
+      console.error('Failed to submit complaint:', error);
+      Alert.alert(t('Could not submit complaint'), error.message || t('Check your connection and Firestore complaint rules, then try again.'));
+      return;
+    }
     setTickets(prev => [data, ...prev]);
     setIssue('');
     setEvidence(null);
-    Alert.alert(t('Complaint Registered'), language === 'bn' ? `টিকিট ${ticketId} তৈরি হয়েছে।` : `Ticket ${ticketId} created. Visible in Laravel Admin Panel.`);
+    Alert.alert(t('Complaint Registered'), language === 'bn' ? `টিকিট ${ticketId} তৈরি হয়েছে।` : `Ticket ${ticketId} was submitted.`);
   };
 
   return (
@@ -57,11 +62,12 @@ export default function HelpScreen({ topClearance, user, orders, language = 'en'
         <Text style={styles.title}>{t('Help Desk & Complaints')}</Text>
       </View>
 
-      <ScrollView contentContainerStyle={{ padding: 16 }}>
-        <TouchableOpacity style={styles.directCallCard} onPress={() => Linking.openURL('tel:+919876543210')}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+        <KeyboardSafeScrollView contentContainerStyle={{ padding: 16, paddingBottom: 60 }} keyboardShouldPersistTaps="handled">
+        <TouchableOpacity style={styles.directCallCard} onPress={() => Linking.openURL('tel:+918167481272')}>
           <Ionicons name="call" size={22} color="#ffffff" />
           <View style={{ flex: 1 }}>
-            <Text style={styles.callTitle}>{t('Call Help Desk (+91 98765 43210)')}</Text>
+            <Text style={styles.callTitle}>{t('Call Help Desk (+91 81674 81272)')}</Text>
             <Text style={styles.callSub}>{t('30–60 min emergency service-er bishod jante call korun')}</Text>
           </View>
         </TouchableOpacity>
@@ -69,16 +75,17 @@ export default function HelpScreen({ topClearance, user, orders, language = 'en'
         <View style={styles.card}>
           <Text style={styles.cardTitle}>{t('Register a Complaint')}</Text>
           <Text style={styles.label}>{t('ISSUE TYPE')}</Text>
-          <View style={styles.chips}>{complaintCategories.map(item => <TouchableOpacity key={item} onPress={() => setCategory(item)} style={[styles.chip, category === item && styles.chipActive]}><Text style={[styles.chipText, category === item && styles.chipTextActive]}>{language === 'bn' ? ({ 'Service delay': 'পরিষেবায় দেরি', 'Provider conduct': 'পরিষেবা প্রদানকারীর আচরণ', 'Price or payment': 'মূল্য বা পেমেন্ট', 'Missing or incorrect items': 'জিনিস অনুপস্থিত বা ভুল', 'Safety concern': 'নিরাপত্তা সংক্রান্ত', Other: 'অন্যান্য' }[item]) : item}</Text></TouchableOpacity>)}</View>
+          <View style={styles.chips}>{complaintCategories.map(item => <TouchableOpacity key={item} onPress={() => setCategory(item)} style={[styles.chip, category === item && styles.chipActive]}><Text style={[styles.chipText, category === item && styles.chipTextActive]}>{language === 'bn' ? ({ 'Service delay': 'পরিষেবায় দেরি', 'Order status or assignment': 'অর্ডারের অবস্থা বা প্রদানকারী নিয়োগ', 'Notifications or app issue': 'বিজ্ঞপ্তি বা অ্যাপের সমস্যা', 'Provider conduct': 'পরিষেবা প্রদানকারীর আচরণ', 'Price or payment': 'মূল্য বা পেমেন্ট', 'Missing or incorrect items': 'জিনিস অনুপস্থিত বা ভুল', 'Safety concern': 'নিরাপত্তা সংক্রান্ত', Other: 'অন্যান্য' }[item]) : item}</Text></TouchableOpacity>)}</View>
           <Text style={styles.label}>{t('RELATED BOOKING')}</Text>
           <View style={styles.chips}><TouchableOpacity onPress={() => setOrderRef('')} style={[styles.chip, !orderRef && styles.chipActive]}><Text style={[styles.chipText, !orderRef && styles.chipTextActive]}>{t('No specific booking')}</Text></TouchableOpacity>{orders.map(order => { const id = order.orderNumber || order.id; return <TouchableOpacity key={id} onPress={() => setOrderRef(id)} style={[styles.chip, orderRef === id && styles.chipActive]}><Text style={[styles.chipText, orderRef === id && styles.chipTextActive]}>{id}</Text></TouchableOpacity>; })}</View>
           <Text style={styles.label}>{t('PREFERRED CONTACT')}</Text>
           <View style={styles.chips}>{['Phone call', 'SMS', 'In-app reply'].map(item => <TouchableOpacity key={item} onPress={() => setContactMethod(item)} style={[styles.chip, contactMethod === item && styles.chipActive]}><Text style={[styles.chipText, contactMethod === item && styles.chipTextActive]}>{language === 'bn' ? ({ 'Phone call': 'ফোন কল', SMS: 'SMS', 'In-app reply': 'অ্যাপে উত্তর' }[item]) : item}</Text></TouchableOpacity>)}</View>
           <Text style={styles.label}>{t('CALLBACK TIME')}</Text>
-          <TextInput style={styles.input} value={callbackTime} onChangeText={setCallbackTime} placeholder={t('e.g. 4 PM to 6 PM')} />
+          <TextInput style={[styles.input, { color: '#111827', backgroundColor: '#FFFFFF' }]} placeholderTextColor="#94a3b8" value={callbackTime} onChangeText={setCallbackTime} placeholder={t('e.g. 4 PM to 6 PM')} />
           <Text style={styles.label}>{t('DESCRIBE YOUR ISSUE')}</Text>
           <TextInput
-            style={styles.textArea}
+            style={[styles.textArea, { color: '#111827', backgroundColor: '#FFFFFF' }]}
+            placeholderTextColor="#94a3b8"
             multiline
             numberOfLines={4}
             placeholder={t('Write about delayed arrival, overcharging, or missing market items...')}
@@ -97,7 +104,8 @@ export default function HelpScreen({ topClearance, user, orders, language = 'en'
             <Text style={styles.ticketDesc}>{t.description}</Text>
           </View>
         ))}
-      </ScrollView>
+        </KeyboardSafeScrollView>
+      </KeyboardAvoidingView>
     </View>
   );
 }
