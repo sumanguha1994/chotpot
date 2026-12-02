@@ -62,8 +62,8 @@ export default function WalletScreen({ topClearance, freeQuota = 3, user, langua
     daily: {
       amount: 11,
       title: '₹11',
-      label: language === 'bn' ? '১ দিনের আনলিমিটেড পাস' : '1-Day Pass (₹11)',
-      desc: language === 'bn' ? '২৪ ঘণ্টায় সর্বোচ্চ ৪টি পরিষেবায় প্ল্যাটফর্ম চার্জ ফ্রি' : 'Maximum 4 services in 24 hours with ₹0 platform fee'
+      label: language === 'bn' ? '১ দিনের পাস' : '1-Day Pass (₹11)',
+      desc: language === 'bn' ? 'আজকের বাকি সময়ে সর্বোচ্চ ৪টি পরিষেবায় প্ল্যাটফর্ম চার্জ ফ্রি' : 'Up to 4 services for the rest of today (IST) with ₹0 platform fee'
     },
     monthly: {
       amount: 99,

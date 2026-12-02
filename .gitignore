@@ -1,11 +1,42 @@
-node_modules
+# Dependencies
+node_modules/
+
+# Expo / React Native build output
 .expo/
-dist
-web-build
-coverage
+.expo-shared/
+dist/
+web-build/
+coverage/
+.eas/
+eas-build/
+*.tsbuildinfo
+
+# Native build artifacts
+*.apk
+*.aab
+*.ipa
+
+# Logs
+*.log
+firebase-debug.log
+
+# Environment / secrets
 .env
 .env.*
 !.env.example
 *service-account*.json
 *firebase-adminsdk*.json
 serviceAccount*.json
+*.pem
+*.key
+
+# Python (demo/utility scripts)
+__pycache__/
+*.py[cod]
+
+# OS / editor junk
+.DS_Store
+Thumbs.db
+
+# Local backup (Phase 1 working copies)
+.phase1-backup/

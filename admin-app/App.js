@@ -24,6 +24,7 @@ import { auth, db } from './src/firebase';
 import { registerAdminNotifications, removeAdminNotificationToken } from './src/notifications';
 import { adminTr } from './src/config/adminLocalization';
 import KeyboardSafeScrollView from './src/components/KeyboardSafeScrollView';
+import LiveMap from './src/components/LiveMap';
 
 const CATEGORIES = [
   ['electrician', 'Electrician'], ['plumber', 'Plumber'], ['bathCleaner', 'Septic Tank Cleaner'],
@@ -50,6 +51,12 @@ const GALLERY_CATEGORIES = [
   { id: 'runner-delivery', title: 'Runner Delivery' }
 ];
 const ORDER_STATES = ['Pending admin confirmation', 'Confirmed', 'Assigned', 'Provider on the way', 'Arrived', 'In progress', 'Delayed', 'Completed', 'Cancelled', 'Rejected'];
+const MARKET_FORM_IDS = ['freshMarket', 'meatMarket', 'medicineMarket', 'pujaMarket', 'restaurantOrder', 'customMarket'];
+const PLATFORM_COMMISSION_PERCENT = 10;
+const safeAmount = value => {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+};
 const DEFAULT_EXPRESS_CARD = {
   badgeEn: '⚡ 30–60 MIN EXPRESS SERVICE',
   badgeBn: '⚡ ৩০-৬০ মিনিট এক্সপ্রেস সার্ভিস',
@@ -163,6 +170,37 @@ function getQuotaState(profile, now = Date.now()) {
     cycleNumber,
     freeBookingsLeft: savedCycleNumber === cycleNumber ? savedQuota : 3
   };
+}
+
+function getISTDayKey(date = new Date()) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit'
+    }).formatToParts(date);
+    const y = parts.find(p => p.type === 'year')?.value;
+    const m = parts.find(p => p.type === 'month')?.value;
+    const d = parts.find(p => p.type === 'day')?.value;
+    if (y && m && d) return `${y}-${m}-${d}`;
+  } catch (_) {}
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function endOfISTDay(date = new Date()) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit'
+    }).formatToParts(date);
+    const y = Number(parts.find(p => p.type === 'year')?.value);
+    const m = Number(parts.find(p => p.type === 'month')?.value);
+    const d = Number(parts.find(p => p.type === 'day')?.value);
+    if (Number.isFinite(y) && Number.isFinite(m) && Number.isFinite(d)) {
+      const utcGuess = Date.UTC(y, m - 1, d, 18, 29, 59, 999);
+      return new Date(utcGuess);
+    }
+  } catch (_) {}
+  const fallback = new Date(date);
+  fallback.setHours(23, 59, 59, 999);
+  return fallback;
 }
 
 function getDate(value) {
@@ -515,6 +553,7 @@ export default function App() {
   const [focusedBookingId, setFocusedBookingId] = useState('');
   const [orders, setOrders] = useState([]);
   const [providers, setProviders] = useState([]);
+  const [liveProviderLocations, setLiveProviderLocations] = useState([]);
   const [customers, setCustomers] = useState([]);
   const [lastCustomerSnapshot, setLastCustomerSnapshot] = useState(null);
   const [hasMoreCustomers, setHasMoreCustomers] = useState(false);
@@ -524,6 +563,23 @@ export default function App() {
   const [serviceCatalog, setServiceCatalog] = useState({});
   const [reviews, setReviews] = useState([]);
   const [payments, setPayments] = useState([]);
+  const [customerPayments, setCustomerPayments] = useState([]);
+  const [providerPayouts, setProviderPayouts] = useState([]);
+  const [payoutFilter, setPayoutFilter] = useState('all');
+  const [payoutSearch, setPayoutSearch] = useState('');
+  const [payoutFormProvider, setPayoutFormProvider] = useState(null);
+  const [payoutForm, setPayoutForm] = useState({ amount: '', mode: 'UPI', reference: '', note: '' });
+  const [shops, setShops] = useState([]);
+  const [shopLogins, setShopLogins] = useState([]);
+  const [shopName, setShopName] = useState('');
+  const [shopPhone, setShopPhone] = useState('');
+  const [shopCategory, setShopCategory] = useState('');
+  const [shopArea, setShopArea] = useState('');
+  const [shopAddress, setShopAddress] = useState('');
+  const [shopActive, setShopActive] = useState(true);
+  const [shopPin, setShopPin] = useState('');
+  const [shopSearch, setShopSearch] = useState('');
+  const [editingShopId, setEditingShopId] = useState('');
   const [galleryMedia, setGalleryMedia] = useState([]);
   const [paymentSettings, setPaymentSettings] = useState({});
   const [expressCardForm, setExpressCardForm] = useState({ ...DEFAULT_EXPRESS_CARD, isActive: true, targetServiceId: '' });
@@ -539,6 +595,7 @@ export default function App() {
   const [openBookingId, setOpenBookingId] = useState('');
   const [orderDrafts, setOrderDrafts] = useState({});
   const [providerModalBookingId, setProviderModalBookingId] = useState('');
+  const [shopModalBookingId, setShopModalBookingId] = useState('');
   const [providerModalManualEntry, setProviderModalManualEntry] = useState(false);
   const [newAssignedProviderName, setNewAssignedProviderName] = useState('');
   const [newAssignedProviderPhone, setNewAssignedProviderPhone] = useState('');
@@ -550,6 +607,7 @@ export default function App() {
   const [serviceVisible, setServiceVisible] = useState(true);
   const [providerName, setProviderName] = useState('');
   const [providerPhone, setProviderPhone] = useState('');
+  const [providerPin, setProviderPin] = useState('');
   const [providerSearch, setProviderSearch] = useState('');
   const [providerStatusFilter, setProviderStatusFilter] = useState('all');
   const [providerCategoryFilter, setProviderCategoryFilter] = useState('all');
@@ -669,12 +727,28 @@ export default function App() {
           (getDate(right.createdAt)?.getTime() || 0) - (getDate(left.createdAt)?.getTime() || 0)
         )));
       }, handleListenError('payment requests')),
+      onSnapshot(collection(db, 'customerPayments'), snapshot => {
+        setCustomerPayments(snapshot.docs.map(item => ({ id: item.id, ...item.data() })).sort((left, right) => (
+          (getDate(right.recordedAt)?.getTime() || 0) - (getDate(left.recordedAt)?.getTime() || 0)
+        )));
+      }, handleListenError('customer payments')),
+      onSnapshot(query(collection(db, 'providerPayouts'), orderBy('createdAt', 'desc')), snapshot => {
+        setProviderPayouts(snapshot.docs.map(item => ({ id: item.id, ...item.data() })));
+      }, handleListenError('provider payouts')),
       onSnapshot(query(collection(db, 'galleryMedia'), orderBy('createdAt', 'desc'), limit(100)), snapshot => {
         setGalleryMedia(snapshot.docs.map(item => ({ id: item.id, ...item.data() })));
       }, handleListenError('gallery media')),
       onSnapshot(query(collection(db, 'allTimeBoys'), orderBy('createdAt', 'desc')), snapshot => {
         setAllTimeBoys(snapshot.docs.map(item => ({ id: item.id, ...item.data() })));
       }, handleListenError('all-time boys')),
+      onSnapshot(collection(db, 'shops'), snapshot => {
+        setShops(snapshot.docs.map(item => ({ id: item.id, ...item.data() })).sort((a, b) => (
+          (getDate(b.createdAt)?.getTime() || 0) - (getDate(a.createdAt)?.getTime() || 0)
+        )));
+      }, handleListenError('shops')),
+      onSnapshot(collection(db, 'shopLogins'), snapshot => {
+        setShopLogins(snapshot.docs.map(item => ({ id: item.id, ...item.data() })));
+      }, handleListenError('shop logins')),
       onSnapshot(doc(db, 'appSettings', 'public'), snapshot => {
         setPaymentSettings(snapshot.exists() ? snapshot.data() : {});
       }, handleListenError('payment settings')),
@@ -1070,22 +1144,88 @@ export default function App() {
     }
   };
 
+  useEffect(() => {
+    const q = query(collection(db, 'providerLocations'), where('isSharing', '==', true));
+    return onSnapshot(q, snapshot => {
+      setLiveProviderLocations(snapshot.docs.map(item => ({ id: item.id, ...item.data() })));
+    }, error => {
+      console.error('Could not load live provider locations:', error);
+    });
+  }, []);
+
   const addProvider = () => {
+    const digits = providerPhone.replace(/\D/g, '');
     const normalizedPhone = providerPhone.replace(/[^\d+]/g, '');
     if (!providerName.trim()) return Alert.alert('Name required', 'Enter the provider name.');
-    if (normalizedPhone.replace(/\D/g, '').length < 10) return Alert.alert('Phone required', 'Enter a valid provider phone number.');
+    if (digits.length < 10) return Alert.alert('Phone required', 'Enter a valid provider phone number.');
+    const pin = providerPin.trim();
+    if (pin && !/^\d{4,8}$/.test(pin)) return Alert.alert('Invalid PIN', 'PIN must be 4 to 8 digits.');
     runAdminAction('Add provider', async () => {
-      await addDoc(collection(db, 'providers'), {
-      name: providerName.trim(),
-      phone: normalizedPhone,
-      categoryId,
-      status: 'available',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp()
+      const ref = await addDoc(collection(db, 'providers'), {
+        name: providerName.trim(),
+        phone: normalizedPhone,
+        categoryId,
+        pin,
+        status: 'available',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+      const phone = digits.length > 10 ? digits.slice(-10) : digits;
+      await setDoc(doc(db, 'providerLogins', phone), {
+        providerId: ref.id,
+        phone,
+        name: providerName.trim(),
+        active: true,
+        updatedAt: serverTimestamp()
       });
       await refreshServiceAvailability(categoryId);
       setProviderName('');
       setProviderPhone('');
+      setProviderPin('');
+    });
+  };
+
+  const syncProviderLogins = () => {
+    runAdminAction('Sync provider logins', async () => {
+      const snapshot = await getDocs(collection(db, 'providers'));
+      let count = 0;
+      for (const providerDoc of snapshot.docs) {
+        const data = providerDoc.data();
+        const digits = String(data.phone || '').replace(/\D/g, '');
+        const phone = digits.length > 10 ? digits.slice(-10) : digits;
+        if (!phone) continue;
+        await setDoc(doc(db, 'providerLogins', phone), {
+          providerId: providerDoc.id,
+          phone,
+          name: data.name || '',
+          active: true,
+          updatedAt: serverTimestamp()
+        }, { merge: true });
+        count += 1;
+      }
+      Alert.alert('Provider logins synced', `${count} provider(s) can now sign in with their phone number.`);
+    });
+  };
+
+  const syncShopLogins = () => {
+    runAdminAction('Sync shop logins', async () => {
+      const snapshot = await getDocs(collection(db, 'shops'));
+      let count = 0;
+      for (const shopDoc of snapshot.docs) {
+        const data = shopDoc.data();
+        const digits = String(data.phone || '').replace(/\D/g, '');
+        const phone = digits.length > 10 ? digits.slice(-10) : digits;
+        if (!phone) continue;
+        await setDoc(doc(db, 'shopLogins', phone), {
+          shopId: shopDoc.id,
+          phone,
+          name: data.name || '',
+          active: data.active !== false,
+          updatedAt: serverTimestamp()
+        }, { merge: true });
+        count += 1;
+      }
+      Alert.alert('Shop logins synced', `${count} shop(s) can now sign in with their phone number.`);
     });
   };
 
@@ -1100,6 +1240,11 @@ export default function App() {
           style: 'destructive',
           onPress: () => runAdminAction('Delete provider', async () => {
             await deleteDoc(doc(db, 'providers', provider.id));
+            const digits = String(provider.phone || '').replace(/\D/g, '');
+            const phone = digits.length > 10 ? digits.slice(-10) : digits;
+            if (phone) {
+              await deleteDoc(doc(db, 'providerLogins', phone)).catch(() => {});
+            }
             await refreshServiceAvailability(provider.categoryId);
           })
         }
@@ -1300,12 +1445,95 @@ export default function App() {
     ]);
   };
 
+  const resetShopForm = () => {
+    setEditingShopId('');
+    setShopName('');
+    setShopPhone('');
+    setShopCategory('');
+    setShopArea('');
+    setShopAddress('');
+    setShopActive(true);
+    setShopPin('');
+  };
+
+  const saveShop = () => {
+    const name = shopName.trim();
+    const phone = shopPhone.replace(/[^\d+]/g, '');
+    if (!name) return Alert.alert('Name required', 'Enter the shop name.');
+    if (phone.replace(/\D/g, '').length < 10) return Alert.alert('Phone required', 'Enter a valid 10-digit phone number.');
+    const isEdit = Boolean(editingShopId);
+    const payload = {
+      name,
+      phone,
+      category: shopCategory.trim(),
+      area: shopArea.trim(),
+      address: shopAddress.trim(),
+      active: shopActive,
+      pin: shopPin.trim(),
+      updatedAt: serverTimestamp(),
+      updatedBy: user.uid
+    };
+    runAdminAction(isEdit ? 'Update shop' : 'Add shop', async () => {
+      let shopRefId = editingShopId;
+      if (isEdit) await updateDoc(doc(db, 'shops', editingShopId), payload);
+      else {
+        const shopRef = await addDoc(collection(db, 'shops'), { ...payload, createdAt: serverTimestamp(), createdBy: user.uid });
+        shopRefId = shopRef.id;
+      }
+      const digits = phone.replace(/\D/g, '');
+      const phoneKey = digits.length > 10 ? digits.slice(-10) : digits;
+      await setDoc(doc(db, 'shopLogins', phoneKey), {
+        shopId: shopRefId,
+        phone: phoneKey,
+        name,
+        active: shopActive,
+        updatedAt: serverTimestamp()
+      }, { merge: true });
+      resetShopForm();
+      Alert.alert(isEdit ? 'Shop updated' : 'Shop added', `${name} has been saved and can sign in with its phone number.`);
+    });
+  };
+
+  const editShop = shop => {
+    setEditingShopId(shop.id);
+    setShopName(shop.name || '');
+    setShopPhone(shop.phone || '');
+    setShopCategory(shop.category || '');
+    setShopArea(shop.area || '');
+    setShopAddress(shop.address || '');
+    setShopActive(shop.active !== false);
+    setShopPin(shop.pin || '');
+  };
+
+  const toggleShopActive = shop => {
+    runAdminAction('Update shop status', () => updateDoc(doc(db, 'shops', shop.id), {
+      active: shop.active === false,
+      updatedAt: serverTimestamp(),
+      updatedBy: user.uid
+    }));
+  };
+
+  const deleteShop = shop => {
+    Alert.alert('Remove shop?', `${shop.name} will be removed from the local shop directory.`, [
+      { text: 'Keep', style: 'cancel' },
+      {
+        text: 'Remove',
+        style: 'destructive',
+        onPress: () => runAdminAction('Remove shop', async () => {
+          await deleteDoc(doc(db, 'shops', shop.id));
+          if (editingShopId === shop.id) resetShopForm();
+        })
+      }
+    ]);
+  };
+
   const grantUserPlan = (customer, type) => {
     const now = new Date();
-    const dayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const dayKey = getISTDayKey(now);
     const expiry = new Date(now);
     if (type === 'daily') {
-      expiry.setHours(23, 59, 59, 999);
+      const eod = endOfISTDay(now);
+      expiry.setTime(eod.getTime());
     } else {
       expiry.setDate(expiry.getDate() + 30);
     }
@@ -1460,6 +1688,43 @@ export default function App() {
     setProviderModalManualEntry(false);
   };
 
+  const assignShopToOrder = (booking, shop) => {
+    setShopModalBookingId('');
+    if (booking.shopId === shop.id) return;
+    const reassignment = Boolean(booking.shopId) && booking.shopId !== shop.id;
+    runAdminAction(reassignment ? 'Reassign shop' : 'Assign shop', async () => {
+      await updateDoc(doc(db, 'bookings', booking.id), {
+        shopId: shop.id,
+        shopName: shop.name || '',
+        shopStatus: 'new',
+        shopProgress: [],
+        shopItemAvailability: {},
+        ...(reassignment ? { shopReassignedAt: serverTimestamp(), shopReassignedBy: user.uid } : {}),
+        updatedAt: serverTimestamp()
+      });
+      Alert.alert(reassignment ? 'Shop reassigned' : 'Shop assigned', `${shop.name || 'Shop'} will now receive this order.`);
+    });
+  };
+
+  const clearShopAssignment = booking => {
+    setShopModalBookingId('');
+    Alert.alert('Remove shop assignment?', 'The shop will no longer see this order. Progress and item availability will be cleared.', [
+      { text: 'Keep', style: 'cancel' },
+      {
+        text: 'Remove',
+        style: 'destructive',
+        onPress: () => runAdminAction('Remove shop assignment', () => updateDoc(doc(db, 'bookings', booking.id), {
+          shopId: null,
+          shopName: null,
+          shopStatus: null,
+          shopProgress: [],
+          shopItemAvailability: {},
+          updatedAt: serverTimestamp()
+        }))
+      }
+    ]);
+  };
+
   const createProviderForOrder = booking => {
     const name = newAssignedProviderName.trim();
     const phone = newAssignedProviderPhone.replace(/[^\d+]/g, '');
@@ -1497,6 +1762,16 @@ export default function App() {
   const saveOrderUpdate = booking => {
     const draft = orderDrafts[booking.id] || {};
     const status = draft.status || booking.status;
+    const allowedStates = getOrderStatesForBooking(booking);
+    if (!allowedStates.includes(status)) {
+      return Alert.alert('Invalid status', `"${status}" is not a valid status for this service type. Choose one from the status chips.`);
+    }
+    if (status === booking.status && !draft.providerName && !draft.providerPhone &&
+        !draft.estimatedArrival && !draft.rejectionReason && !draft.actualDuration &&
+        !draft.paymentAmount && !draft.paymentTransactionId && !draft.quoteAmount &&
+        !draft.customerBehavior && !draft.providerFeedback) {
+      return Alert.alert('No changes', 'No changes were made to this booking.');
+    }
     const providerNameValue = (draft.providerName ?? booking.partnerName ?? '').trim();
     const providerPhoneValue = (draft.providerPhone ?? booking.partnerPhone ?? '').trim();
     const estimatedArrival = (draft.estimatedArrival ?? booking.estimatedArrival ?? '').trim();
@@ -1880,7 +2155,7 @@ export default function App() {
     });
 
     const now = new Date();
-    const dayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const dayKey = getISTDayKey(now);
 
     if (hasBooking && bookingRef && bookingSnapshot) {
       transaction.update(bookingRef, {
@@ -1911,7 +2186,7 @@ export default function App() {
 
     if (planType !== 'per_booking') {
       const expiry = new Date(now);
-      if (planType === 'daily') expiry.setHours(23, 59, 59, 999);
+      if (planType === 'daily') expiry.setTime(endOfISTDay(now).getTime());
       else expiry.setDate(expiry.getDate() + 30);
       transaction.update(userRef, {
         activeBookingPlan: {
@@ -1951,6 +2226,7 @@ export default function App() {
         ['providers', 'providers', 'people-outline'],
         ['boys', 'boys', 'body-outline'],
         ['services', 'services', 'construct-outline'],
+        ['shops', 'shops', 'storefront-outline'],
         ['payments', 'payments', 'card-outline'],
         ['gallery', 'gallery', 'images-outline'],
         ['reviews', 'reviews', 'star-outline']
@@ -2016,7 +2292,7 @@ export default function App() {
                 </TouchableOpacity>
               )}
 {!!booking.userPhone && (
-                <TouchableOpacity style={styles.orderQuickBtn} onPress={() => whatsappPhone(booking.userPhone, { type: 'booking', booking, status: booking.status })}>
+                <TouchableOpacity style={styles.orderQuickBtn} onPress={() => whatsappPhone(booking.userPhone, { type: 'booking', booking, status: booking.status }, language)}>
                   <Ionicons name="logo-whatsapp" size={14} color="#047857" />
                   <Text style={styles.orderQuickBtnText}>WhatsApp</Text>
                 </TouchableOpacity>
@@ -2116,6 +2392,26 @@ export default function App() {
               </View>
               <Ionicons name="chevron-down" size={20} color="#047857" />
             </TouchableOpacity>
+          </>}
+          {MARKET_FORM_IDS.includes(booking.formId) && <>
+            <Text style={styles.label}>ASSIGN SHOP</Text>
+            <TouchableOpacity style={styles.providerDropdown} onPress={() => setShopModalBookingId(booking.id)}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.providerDropdownLabel}>{booking.shopId ? 'Assigned shop — tap to reassign' : 'Choose a local shop'}</Text>
+                <Text style={styles.providerDropdownValue} numberOfLines={1}>{booking.shopName || 'No shop assigned'}</Text>
+              </View>
+              <Ionicons name="storefront-outline" size={20} color="#047857" />
+            </TouchableOpacity>
+            {!!booking.shopId && (
+              <TouchableOpacity style={styles.secondaryButton} onPress={() => clearShopAssignment(booking)}>
+                <Text style={styles.secondaryButtonText}>Remove shop assignment</Text>
+              </TouchableOpacity>
+            )}
+            {!!(Array.isArray(booking.shopProgress) && booking.shopProgress.length) && (
+              <View style={{ marginTop: 6 }}>
+                <Text style={styles.meta}>Shop progress: {booking.shopProgress.length}/12 · {booking.shopProgress[booking.shopProgress.length - 1]?.status || ''}</Text>
+              </View>
+            )}
           </>}
           {isEnRouteStatus && <>
             <Text style={styles.label}>ARRIVAL ESTIMATE SHOWN TO CUSTOMER</Text>
@@ -2300,7 +2596,7 @@ export default function App() {
                   <Ionicons name="call-outline" size={15} color="#047857" />
                   <Text style={styles.callProviderText}>Call</Text>
                 </TouchableOpacity>
-                <TouchableOpacity style={styles.callProviderButton} onPress={() => whatsappPhone(provider.phone, { type: 'provider', provider }, 'en')} disabled={working}>
+                <TouchableOpacity style={styles.callProviderButton} onPress={() => whatsappPhone(provider.phone, { type: 'provider', provider }, language)} disabled={working}>
                   <Ionicons name="logo-whatsapp" size={15} color="#047857" />
                   <Text style={styles.callProviderText}>WhatsApp</Text>
                 </TouchableOpacity>
@@ -2335,8 +2631,29 @@ export default function App() {
       );
     };
 
+    const liveProviderMarkers = liveProviderLocations
+      .filter(loc => loc.isSharing === true && Number.isFinite(loc.latitude) && Number.isFinite(loc.longitude))
+      .map(loc => {
+        const provider = providers.find(item => item.id === loc.providerId);
+        const time = loc.updatedAt?.toDate
+          ? loc.updatedAt.toDate().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
+          : '';
+        return {
+          latitude: loc.latitude,
+          longitude: loc.longitude,
+          color: '#059669',
+          label: (provider?.name || 'Provider') + (time ? ` · ${time}` : '')
+        };
+      });
+
     return (
       <>
+        {liveProviderMarkers.length > 0 && (
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>Live provider locations ({liveProviderMarkers.length})</Text>
+            <LiveMap markers={liveProviderMarkers} center={liveProviderMarkers[0]} height={240} zoom={12} />
+          </View>
+        )}
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Add a provider</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
@@ -2348,8 +2665,12 @@ export default function App() {
           </ScrollView>
           <TextInput value={providerName} onChangeText={setProviderName} placeholder="Provider name" placeholderTextColor="#6B7280" color="#111827" style={styles.input} />
           <TextInput value={providerPhone} onChangeText={setProviderPhone} placeholder="Phone number" keyboardType="phone-pad" placeholderTextColor="#6B7280" color="#111827" style={styles.input} />
+          <TextInput value={providerPin} onChangeText={setProviderPin} placeholder="Login PIN (optional, 4-8 digits; leave blank for phone-only)" keyboardType="number-pad" maxLength={8} placeholderTextColor="#6B7280" color="#111827" style={styles.input} />
           <TouchableOpacity style={styles.primaryButton} onPress={addProvider} disabled={working}>
             <Text style={styles.primaryButtonText}>Add available provider</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#a7f3d0', borderRadius: 10, paddingVertical: 11, marginTop: 10, backgroundColor: '#ecfdf5' }} onPress={syncProviderLogins} disabled={working}>
+            <Text style={{ color: '#047857', fontSize: 12, fontWeight: '800' }}>Sync logins for existing providers</Text>
           </TouchableOpacity>
         </View>
 
@@ -2566,11 +2887,10 @@ export default function App() {
     const goToTab = (tabName) => { setTab(tabName); setOpenBookingId(''); };
     
     const nowDate = new Date();
-    const localDayKey = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-    const todayKey = localDayKey(nowDate);
+    const todayKey = getISTDayKey(nowDate);
     const todayBookings = safeNum(orders.filter(order => {
       const date = getDate(order.createdAtServer) || getDate(order.createdAt);
-      return date && localDayKey(date) === todayKey;
+      return date && getISTDayKey(date) === todayKey;
     }).length);
     const dateLabel = `${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][nowDate.getMonth()]} ${nowDate.getDate()}`;
     const nightOn = pricingRules?.nightMode === true;
@@ -3039,6 +3359,190 @@ export default function App() {
     );
   };
 
+  const verifyCustomerPayment = (payment, status) => runAdminAction('Review service payment', () => runTransaction(db, async transaction => {
+    const paymentRef = doc(db, 'customerPayments', payment.id);
+    const paymentSnapshot = await transaction.get(paymentRef);
+    if (!paymentSnapshot.exists()) throw new Error('Payment no longer exists.');
+    if (paymentSnapshot.data().status !== 'pending') throw new Error('Only pending payments can be reviewed.');
+    transaction.update(paymentRef, {
+      status,
+      verifiedAt: serverTimestamp(),
+      verifiedBy: user.email || user.uid
+    });
+  }));
+
+  const getProviderEarningsSummary = provider => {
+    const gross = orders
+      .filter(order => order.assignedProvider?.id === provider.id && ['Completed', 'Delivered'].includes(order.status))
+      .reduce((sum, order) => sum + safeAmount(order.paymentAmount ?? order.totalAmount ?? 0), 0);
+    const commission = Math.round(gross * PLATFORM_COMMISSION_PERCENT) / 100;
+    const netPayable = Math.max(0, gross - commission);
+    const own = providerPayouts.filter(payout => payout.providerId === provider.id);
+    const alreadyPaid = own.filter(payout => payout.status === 'completed').reduce((sum, payout) => sum + safeAmount(payout.amount), 0);
+    const pendingRecords = own.filter(payout => payout.status === 'pending').reduce((sum, payout) => sum + safeAmount(payout.amount), 0);
+    const pendingPayout = Math.max(0, netPayable - alreadyPaid - pendingRecords);
+    return { gross, commission, netPayable, alreadyPaid, pendingRecords, pendingPayout };
+  };
+
+  const openPayoutForm = (provider, summary) => {
+    setPayoutFormProvider(provider);
+    setPayoutForm({
+      amount: String(Math.round(summary.pendingPayout * 100) / 100 || 0),
+      mode: 'UPI',
+      reference: '',
+      note: ''
+    });
+  };
+
+  const recordProviderPayout = () => {
+    const provider = payoutFormProvider;
+    if (!provider) return;
+    const amount = safeAmount(payoutForm.amount);
+    if (amount <= 0) return Alert.alert('Invalid amount', 'Enter a positive payout amount.');
+    const summary = getProviderEarningsSummary(provider);
+    runAdminAction('Record provider payout', async () => {
+      await addDoc(collection(db, 'providerPayouts'), {
+        providerId: provider.id,
+        providerName: provider.name || '',
+        amount,
+        mode: payoutForm.mode || 'UPI',
+        reference: payoutForm.reference.trim() || null,
+        note: payoutForm.note.trim() || null,
+        status: 'pending',
+        period: 'manual',
+        grossAmount: summary.gross,
+        commissionAmount: summary.commission,
+        netPayable: summary.netPayable,
+        createdAt: serverTimestamp(),
+        createdBy: user.email || user.uid
+      });
+      await updateDoc(doc(db, 'providers', provider.id), {
+        lastPayoutAmount: amount,
+        lastPayoutMode: payoutForm.mode || 'UPI',
+        lastPayoutAt: serverTimestamp(),
+        pendingPayoutAmount: Math.max(0, summary.pendingPayout - amount),
+        updatedAt: serverTimestamp()
+      });
+      setPayoutFormProvider(null);
+      setPayoutForm({ amount: '', mode: 'UPI', reference: '', note: '' });
+      Alert.alert('Payout recorded', `${provider.name || 'Provider'} payout of ₹${amount.toLocaleString('en-IN')} is pending.`);
+    });
+  };
+
+  const completeProviderPayout = (payout) => {
+    Alert.alert('Mark payout completed', `Confirm ₹${payout.amount} has been paid to ${payout.providerName || 'provider'}?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Confirm',
+        onPress: () => runAdminAction('Complete payout', () => updateDoc(doc(db, 'providerPayouts', payout.id), {
+          status: 'completed',
+          completedAt: serverTimestamp(),
+          completedBy: user.email || user.uid
+        }))
+      }
+    ]);
+  };
+
+  const renderProviderPayouts = () => {
+    const inr = value => `₹${safeAmount(value).toLocaleString('en-IN')}`;
+    const searchText = payoutSearch.trim().toLowerCase();
+    const rows = providers
+      .map(provider => ({ provider, summary: getProviderEarningsSummary(provider) }))
+      .filter(({ provider }) => {
+        if (!searchText) return true;
+        return [provider.name, provider.phone, provider.id, provider.categoryId]
+          .some(value => String(value || '').toLowerCase().includes(searchText));
+      })
+      .filter(({ summary }) => {
+        if (payoutFilter === 'pending') return summary.pendingPayout > 0;
+        if (payoutFilter === 'settled') return summary.netPayable > 0 && summary.pendingPayout <= 0;
+        return true;
+      })
+      .sort((a, b) => b.summary.pendingPayout - a.summary.pendingPayout);
+    const recent = [...providerPayouts]
+      .sort((a, b) => (getDate(b.createdAt)?.getTime() || 0) - (getDate(a.createdAt)?.getTime() || 0))
+      .slice(0, 20);
+
+    return (
+      <>
+        <View style={styles.card}>
+          <View style={styles.rowBetween}>
+            <Text style={styles.cardTitle}>Provider payouts</Text>
+            <Text style={styles.meta}>Commission {PLATFORM_COMMISSION_PERCENT}%</Text>
+          </View>
+          <Text style={styles.copy}>Net payable = gross order amount − platform commission. Pending payout subtracts both already-paid and recorded-but-uncompleted payouts. Missing values default to ₹0.</Text>
+          <TextInput value={payoutSearch} onChangeText={setPayoutSearch} placeholder="Search provider name, phone, or ID" placeholderTextColor="#6B7280" color="#111827" style={styles.input} />
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+            {[
+              ['all', 'All'],
+              ['pending', 'Has pending payout'],
+              ['settled', 'Settled']
+            ].map(([value, label]) => (
+              <TouchableOpacity key={value} onPress={() => setPayoutFilter(value)} style={[styles.chip, payoutFilter === value && styles.chipSelected]}>
+                <Text style={[styles.chipText, payoutFilter === value && styles.chipTextSelected]}>{label}</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        </View>
+
+        {rows.map(({ provider, summary }) => (
+          <View key={provider.id} style={styles.card}>
+            <View style={styles.rowBetween}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.cardTitle}>{provider.name || 'Provider'}</Text>
+                <Text style={styles.meta}>{provider.phone || 'No phone'} · {provider.id}</Text>
+              </View>
+              <View style={[styles.dutyBadge, summary.pendingPayout > 0 ? styles.dutyBadgeOff : styles.dutyBadgeOn]}>
+                <Text style={[styles.dutyBadgeText, summary.pendingPayout > 0 ? styles.dutyBadgeTextOff : styles.dutyBadgeTextOn]}>
+                  {summary.pendingPayout > 0 ? 'Pending' : 'Settled'}
+                </Text>
+              </View>
+            </View>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+              {[
+                ['Gross / Order Amount', inr(summary.gross)],
+                [`Platform Fee / Commission (${PLATFORM_COMMISSION_PERCENT}%)`, inr(summary.commission)],
+                ['Net Payable to Provider', inr(summary.netPayable)],
+                ['Already Paid', inr(summary.alreadyPaid)],
+                ['Pending Payout', inr(summary.pendingPayout)]
+              ].map(([label, value]) => (
+                <View key={label} style={{ flexGrow: 1, flexBasis: '47%', backgroundColor: '#f8fafc', borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 10, padding: 10 }}>
+                  <Text style={{ color: '#64748b', fontSize: 10, fontWeight: '700' }}>{label}</Text>
+                  <Text style={{ color: '#0f172a', fontSize: 14, fontWeight: '900', marginTop: 2 }}>{value}</Text>
+                </View>
+              ))}
+            </View>
+            {summary.pendingRecords > 0 && <Text style={styles.meta}>Recorded but uncompleted: {inr(summary.pendingRecords)}</Text>}
+            {summary.pendingPayout > 0 ? (
+              <TouchableOpacity style={styles.addShopButton} onPress={() => openPayoutForm(provider, summary)} disabled={working}>
+                <Text style={styles.addShopButtonText}>Record payout {inr(summary.pendingPayout)}</Text>
+              </TouchableOpacity>
+            ) : (
+              <Text style={styles.meta}>No pending payout.</Text>
+            )}
+          </View>
+        ))}
+        {!rows.length && <Text style={styles.empty}>No providers match these filters.</Text>}
+
+        <Text style={styles.sectionHeading}>Recent payout history</Text>
+        {recent.map(payout => (
+          <View key={payout.id} style={styles.card}>
+            <Text style={styles.cardTitle}>{inr(payout.amount)} · {payout.providerName || payout.providerId} · {payout.status}</Text>
+            <Text style={styles.meta}>Mode: {payout.mode || 'UPI'}{payout.reference ? ` · Ref: ${payout.reference}` : ''}</Text>
+            {!!payout.note && <Text style={styles.copy}>{payout.note}</Text>}
+            <Text style={styles.meta}>Created {getDate(payout.createdAt)?.toLocaleString() || ''}</Text>
+            {payout.status === 'pending' && (
+              <TouchableOpacity style={styles.secondaryButton} onPress={() => completeProviderPayout(payout)}>
+                <Text style={styles.secondaryButtonText}>Mark completed</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        ))}
+        {!recent.length && <Text style={styles.empty}>No payout records yet.</Text>}
+      </>
+    );
+  };
+
   const renderPayments = () => {
     const months = getRecentMonths();
     const monthlyTotals = months.map(month => {
@@ -3060,8 +3564,58 @@ export default function App() {
     });
     const orderPayments = orders.filter(order => order.paymentTransactionId);
 
+    const verifiedCustomer = customerPayments.filter(payment => payment.status === 'verified');
+    const pendingCustomer = customerPayments.filter(payment => payment.status === 'pending');
+    const totalCollections = verifiedCustomer.reduce((sum, payment) => sum + Number(payment.amount || 0), 0);
+    const pendingCollections = pendingCustomer.reduce((sum, payment) => sum + Number(payment.amount || 0), 0);
+    const completedPayoutList = providerPayouts.filter(payout => payout.status === 'completed');
+    const pendingPayoutList = providerPayouts.filter(payout => payout.status === 'pending');
+    const pendingPayoutsTotal = pendingPayoutList.reduce((sum, payout) => sum + Number(payout.amount || 0), 0);
+    const completedPayoutsTotal = completedPayoutList.reduce((sum, payout) => sum + Number(payout.amount || 0), 0);
+    const earningsByProvider = {};
+    orders
+      .filter(order => order.assignedProvider?.id && ['Completed', 'Delivered'].includes(order.status))
+      .forEach(order => {
+        const providerId = order.assignedProvider.id;
+        earningsByProvider[providerId] = (earningsByProvider[providerId] || 0) + Number(order.paymentAmount ?? order.totalAmount ?? 0);
+      });
+    const totalProviderEarnings = Object.values(earningsByProvider).reduce((sum, value) => sum + Number(value || 0), 0);
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const startOfWeek = new Date(startOfToday);
+    startOfWeek.setDate(startOfWeek.getDate() - 6);
+    const sumInRange = (list, field, from) => list
+      .filter(item => { const date = getDate(item[field]); return date && date >= from; })
+      .reduce((sum, item) => sum + Number(item.amount || 0), 0);
+    const collectedToday = sumInRange(verifiedCustomer, 'verifiedAt', startOfToday);
+    const collectedWeek = sumInRange(verifiedCustomer, 'verifiedAt', startOfWeek);
+    const paidToday = sumInRange(completedPayoutList, 'completedAt', startOfToday);
+    const paidWeek = sumInRange(completedPayoutList, 'completedAt', startOfWeek);
+    const inr = value => `₹${Number(value || 0).toLocaleString('en-IN')}`;
+    const kpis = [
+      ['Total collections', inr(totalCollections), '#047857'],
+      ['Pending payments', inr(pendingCollections), '#b45309'],
+      ['Provider earnings', inr(totalProviderEarnings), '#0369a1'],
+      ['Pending payouts', inr(pendingPayoutsTotal), '#b45309'],
+      ['Completed payouts', inr(completedPayoutsTotal), '#047857'],
+      ['Today (in / out)', `${inr(collectedToday)} / ${inr(paidToday)}`, '#334155'],
+      ['This week (in / out)', `${inr(collectedWeek)} / ${inr(paidWeek)}`, '#334155']
+    ];
+
     return (
       <>
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>Payment dashboard</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+            {kpis.map(([label, value, color]) => (
+              <View key={label} style={{ flexGrow: 1, flexBasis: '47%', backgroundColor: '#f8fafc', borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 10, padding: 10 }}>
+                <Text style={{ color: '#64748b', fontSize: 10, fontWeight: '700' }}>{label}</Text>
+                <Text style={{ color, fontSize: 15, fontWeight: '900', marginTop: 2 }}>{value}</Text>
+              </View>
+            ))}
+          </View>
+        </View>
+
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Customer payment QR</Text>
           <Text style={styles.copy}>Upload your QR once. It is stored in Firebase and displayed to customers at payment time.</Text>
@@ -3079,6 +3633,32 @@ export default function App() {
           </TouchableOpacity>
         </View>
         <MiniChart title="Monthly recorded payments (₹)" rows={monthlyTotals} valueLabel={value => `₹${value}`} />
+
+        <Text style={styles.sectionHeading}>Customer service payments</Text>
+        {customerPayments.length
+          ? customerPayments.map(payment => (
+            <View key={payment.id} style={styles.card}>
+              <Text style={styles.cardTitle}>₹{payment.amount || 0} · {payment.method === 'cash' ? 'Cash' : 'UPI'} · {payment.status}</Text>
+              <Text style={styles.meta}>#{payment.orderNumber || payment.bookingId} · {payment.userName || payment.userId}</Text>
+              {!!payment.reference && <Text style={styles.copy}>Reference: {payment.reference}</Text>}
+              {payment.status === 'pending' ? (
+                <View style={styles.actionRow}>
+                  <TouchableOpacity onPress={() => verifyCustomerPayment(payment, 'verified')} style={[styles.chip, styles.chipSelected]}>
+                    <Text style={[styles.chipText, styles.chipTextSelected]}>Verify</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={() => verifyCustomerPayment(payment, 'rejected')} style={styles.chip}>
+                    <Text style={styles.chipText}>Reject</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : (
+                <Text style={styles.meta}>Reviewed by {payment.verifiedBy || 'admin'}{payment.verifiedAt ? ` · ${getDate(payment.verifiedAt)?.toLocaleString() || ''}` : ''}</Text>
+              )}
+            </View>
+          ))
+          : <Text style={styles.empty}>No customer service payments recorded yet.</Text>}
+
+        {renderProviderPayouts()}
+
         <Text style={styles.sectionHeading}>Platform fee reviews</Text>
         {payments.map(payment => (
           <View key={payment.id} style={styles.card}>
@@ -3143,9 +3723,126 @@ export default function App() {
   ));
 
   const providerModalBooking = orders.find(booking => booking.id === providerModalBookingId);
+  const shopModalBooking = orders.find(booking => booking.id === shopModalBookingId);
+  const payoutFormSummary = payoutFormProvider ? getProviderEarningsSummary(payoutFormProvider) : null;
   const modalProviderCandidates = providerModalBooking
     ? availableProviders.filter(provider => provider.categoryId === (providerModalBooking.availabilityId || providerModalBooking.formId))
     : [];
+
+  const renderShops = () => {
+    const normalized = shopSearch.trim().toLowerCase();
+    const filtered = shops.filter(shop => {
+      if (!normalized) return true;
+      return [shop.name, shop.phone, shop.area, shop.category, shop.address]
+        .some(value => String(value || '').toLowerCase().includes(normalized));
+    });
+    return (
+      <>
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>{editingShopId ? 'Edit local shop' : 'Add local shop'}</Text>
+          <Text style={styles.copy}>Local shops can be assigned to market orders. Only admins can add, edit, or remove them.</Text>
+          <TextInput value={shopName} onChangeText={setShopName} placeholder="Shop name" placeholderTextColor="#6B7280" color="#111827" style={styles.input} maxLength={120} />
+          <TextInput value={shopPhone} onChangeText={setShopPhone} placeholder="Phone number" keyboardType="phone-pad" placeholderTextColor="#6B7280" color="#111827" style={styles.input} maxLength={15} />
+          <TextInput value={shopCategory} onChangeText={setShopCategory} placeholder="Category (e.g. Grocery, Meat, Pharmacy)" placeholderTextColor="#6B7280" color="#111827" style={styles.input} maxLength={80} />
+          <TextInput value={shopArea} onChangeText={setShopArea} placeholder="Area / Zone (e.g. Ward 5, Main Market)" placeholderTextColor="#6B7280" color="#111827" style={styles.input} maxLength={80} />
+          <TextInput value={shopAddress} onChangeText={setShopAddress} placeholder="Full address" placeholderTextColor="#6B7280" color="#111827" style={[styles.input, styles.multiline]} maxLength={300} multiline />
+          <TextInput value={shopPin} onChangeText={setShopPin} placeholder="Shopkeeper PIN (optional, max 8 digits)" keyboardType="number-pad" secureTextEntry placeholderTextColor="#6B7280" color="#111827" style={styles.input} maxLength={8} />
+          <TouchableOpacity style={[styles.visibilityButton, shopActive && styles.visibilityEnabled]} onPress={() => setShopActive(value => !value)}>
+            <Text style={[styles.visibilityText, shopActive && styles.visibilityTextEnabled]}>{shopActive ? 'Active' : 'Inactive'}</Text>
+          </TouchableOpacity>
+          <View style={styles.actionRow}>
+            <TouchableOpacity style={styles.addShopButton} onPress={saveShop} disabled={working}>
+              <Text style={styles.addShopButtonText}>{editingShopId ? 'Save changes' : 'Add shop'}</Text>
+            </TouchableOpacity>
+            {!!editingShopId && (
+              <TouchableOpacity style={styles.secondaryButton} onPress={resetShopForm}>
+                <Text style={styles.secondaryButtonText}>Cancel edit</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+          <TouchableOpacity style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#a7f3d0', borderRadius: 10, paddingVertical: 11, marginTop: 10, backgroundColor: '#ecfdf5' }} onPress={syncShopLogins} disabled={working}>
+            <Text style={{ color: '#047857', fontSize: 12, fontWeight: '800' }}>Sync logins for existing shops</Text>
+          </TouchableOpacity>
+        </View>
+
+        <View style={styles.providerToolbar}>
+          <View style={styles.providerSearchWrap}>
+            <Ionicons name="search-outline" size={17} color="#6B7280" style={styles.providerSearchIcon} />
+            <TextInput
+              value={shopSearch}
+              onChangeText={setShopSearch}
+              placeholder="Search shops by name, phone, category, or area"
+              placeholderTextColor="#6B7280"
+              color="#111827"
+              style={[styles.providerSearchInput, { color: '#111827', backgroundColor: '#FFFFFF' }]}
+            />
+            {!!shopSearch && (
+              <TouchableOpacity onPress={() => setShopSearch('')} style={styles.providerSearchClear} accessibilityRole="button" accessibilityLabel="Clear shop search">
+                <Ionicons name="close-circle" size={19} color="#6B7280" />
+              </TouchableOpacity>
+            )}
+          </View>
+        </View>
+
+        <Text style={styles.sectionHeading}>Local shop directory ({filtered.length})</Text>
+        {filtered.map(shop => (
+          <View key={shop.id} style={styles.card}>
+            <View style={styles.boyCardTop}>
+              <View style={styles.boyAvatarWrap}>
+                <Ionicons name="storefront-outline" size={24} color="#047857" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.cardTitle}>{shop.name}</Text>
+                <Text style={styles.meta}>{shop.category || 'Uncategorized'} · {shop.area || 'All areas'}</Text>
+                <Text style={styles.meta}>{shop.phone}</Text>
+                {!!shop.address && <Text style={styles.copy}>{shop.address}</Text>}
+              </View>
+              <View style={[styles.dutyBadge, shop.active === false ? styles.dutyBadgeOff : styles.dutyBadgeOn]}>
+                <Text style={[styles.dutyBadgeText, shop.active === false ? styles.dutyBadgeTextOff : styles.dutyBadgeTextOn]}>
+                  {shop.active === false ? 'Inactive' : 'Active'}
+                </Text>
+              </View>
+            </View>
+            <View style={styles.boyActions}>
+              <TouchableOpacity style={styles.callProviderButton} onPress={() => callPhone(shop.phone)}>
+                <Ionicons name="call-outline" size={15} color="#047857" />
+                <Text style={styles.callProviderText}>Call</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.callProviderButton} onPress={() => editShop(shop)}>
+                <Ionicons name="create-outline" size={15} color="#047857" />
+                <Text style={styles.callProviderText}>Edit</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[styles.callProviderButton, { flex: 1.4 }]} onPress={() => toggleShopActive(shop)}>
+                <Ionicons name={shop.active === false ? 'checkmark-circle-outline' : 'pause-circle-outline'} size={15} color="#047857" />
+                <Text style={styles.callProviderText}>{shop.active === false ? 'Activate' : 'Deactivate'}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.deleteProviderButton} onPress={() => deleteShop(shop)}>
+                <Ionicons name="trash-outline" size={15} color="#be123c" />
+              </TouchableOpacity>
+            </View>
+          </View>
+        ))}
+        {!filtered.length && (
+          <Text style={styles.empty}>{shops.length ? 'No shops match this search.' : 'No local shops have been added yet.'}</Text>
+        )}
+
+        <Text style={styles.sectionHeading}>Shopkeeper logins ({shopLogins.length})</Text>
+        {shopLogins.map(login => {
+          const linkedShop = shops.find(shop => shop.id === login.shopId);
+          return (
+            <View key={login.id} style={styles.card}>
+              <Text style={styles.cardTitle}>{login.name || 'Shopkeeper'} · {login.phone}</Text>
+              <Text style={styles.meta}>Shop: {linkedShop?.name || login.shopId || '—'}</Text>
+              <Text style={styles.meta}>Status: {login.active === false ? 'Inactive' : 'Active'}</Text>
+            </View>
+          );
+        })}
+        {!shopLogins.length && (
+          <Text style={styles.empty}>No shopkeeper logins yet. Add a shop or use "Sync logins for existing shops".</Text>
+        )}
+      </>
+    );
+  };
 
   const renderAllTimeBoys = () => {
     const hasBoyFilters = Boolean(boySearch.trim()) ||
@@ -3263,7 +3960,7 @@ export default function App() {
                 <Ionicons name="call-outline" size={15} color="#047857" />
                 <Text style={styles.callProviderText}>Call</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={styles.callProviderButton} onPress={() => whatsappPhone(boy.phone, { type: 'boy', boy }, 'en')}>
+              <TouchableOpacity style={styles.callProviderButton} onPress={() => whatsappPhone(boy.phone, { type: 'boy', boy }, language)}>
                 <Ionicons name="logo-whatsapp" size={15} color="#047857" />
                 <Text style={styles.callProviderText}>WhatsApp</Text>
               </TouchableOpacity>
@@ -3452,6 +4149,7 @@ export default function App() {
         {tab === 'providers' && renderProviders()}
         {tab === 'boys' && renderAllTimeBoys()}
         {tab === 'services' && renderServices()}
+        {tab === 'shops' && renderShops()}
         {tab === 'payments' && renderPayments()}
         {tab === 'gallery' && renderGallery()}
         {tab === 'reviews' && (reviews.length ? renderReviews() : <Text style={styles.empty}>No reviews yet.</Text>)}
@@ -3539,6 +4237,82 @@ export default function App() {
                 </TouchableOpacity>
               </ScrollView>
             )}
+          </View>
+        </View>
+      </Modal>
+      <Modal
+        visible={!!shopModalBooking}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShopModalBookingId('')}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.providerModal}>
+            <View style={styles.rowBetween}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.cardTitle}>Assign local shop</Text>
+                {!!shopModalBooking && <Text style={styles.meta}>Order #{shopModalBooking.orderNumber || shopModalBooking.id} · {shopModalBooking.serviceName || 'Market order'}</Text>}
+              </View>
+              <TouchableOpacity onPress={() => setShopModalBookingId('')} accessibilityLabel="Close shop selection">
+                <Ionicons name="close-circle" size={25} color="#64748b" />
+              </TouchableOpacity>
+            </View>
+            <ScrollView style={styles.providerModalList}>
+              {shops.filter(shop => shop.active !== false).map(shop => (
+                <TouchableOpacity key={shop.id} style={styles.providerModalOption} onPress={() => shopModalBooking && assignShopToOrder(shopModalBooking, shop)}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.providerChoiceName}>{shop.name}</Text>
+                    <Text style={styles.providerChoicePhone}>{shop.category || 'Shop'} · {shop.area || 'All areas'} · {shop.phone}</Text>
+                  </View>
+                  {shopModalBooking?.shopId === shop.id && <Text style={styles.badge}>Current</Text>}
+                </TouchableOpacity>
+              ))}
+              {!shops.filter(shop => shop.active !== false).length && <Text style={styles.empty}>No active shops yet. Add one in the Shops tab.</Text>}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+      <Modal
+        visible={!!payoutFormProvider}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setPayoutFormProvider(null)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.providerModal}>
+            <View style={styles.rowBetween}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.cardTitle}>Record provider payout</Text>
+                <Text style={styles.meta}>
+                  {payoutFormProvider?.name || 'Provider'}{payoutFormSummary ? ` · Pending ₹${safeAmount(payoutFormSummary.pendingPayout).toLocaleString('en-IN')}` : ''}
+                </Text>
+              </View>
+              <TouchableOpacity onPress={() => setPayoutFormProvider(null)} accessibilityLabel="Close payout form">
+                <Ionicons name="close-circle" size={25} color="#64748b" />
+              </TouchableOpacity>
+            </View>
+            <KeyboardSafeScrollView style={{ maxHeight: '60%' }} contentContainerStyle={{ paddingBottom: 24 }}>
+              <Text style={styles.label}>PAYOUT AMOUNT (₹)</Text>
+              <TextInput value={payoutForm.amount} onChangeText={value => setPayoutForm(previous => ({ ...previous, amount: value.replace(/[^0-9.]/g, '') }))} placeholder="0" keyboardType="decimal-pad" placeholderTextColor="#6B7280" color="#111827" style={styles.input} />
+              <Text style={styles.label}>PAYMENT MODE</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+                {['UPI', 'Bank', 'Cash'].map(mode => (
+                  <TouchableOpacity key={mode} onPress={() => setPayoutForm(previous => ({ ...previous, mode }))} style={[styles.chip, payoutForm.mode === mode && styles.chipSelected]}>
+                    <Text style={[styles.chipText, payoutForm.mode === mode && styles.chipTextSelected]}>{mode}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+              <Text style={styles.label}>REFERENCE (OPTIONAL)</Text>
+              <TextInput value={payoutForm.reference} onChangeText={value => setPayoutForm(previous => ({ ...previous, reference: value }))} placeholder="UPI / bank reference" placeholderTextColor="#6B7280" color="#111827" style={styles.input} maxLength={100} />
+              <Text style={styles.label}>NOTE (OPTIONAL)</Text>
+              <TextInput value={payoutForm.note} onChangeText={value => setPayoutForm(previous => ({ ...previous, note: value }))} placeholder="Add a note" placeholderTextColor="#6B7280" color="#111827" style={[styles.input, styles.multiline]} maxLength={300} multiline />
+              <TouchableOpacity style={styles.addShopButton} onPress={recordProviderPayout} disabled={working}>
+                <Text style={styles.addShopButtonText}>Save payout</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.secondaryButton} onPress={() => setPayoutFormProvider(null)}>
+                <Text style={styles.secondaryButtonText}>Cancel</Text>
+              </TouchableOpacity>
+            </KeyboardSafeScrollView>
           </View>
         </View>
       </Modal>
@@ -3727,6 +4501,8 @@ const styles = StyleSheet.create({
   multiline: { minHeight: 76, textAlignVertical: 'top' },
   primaryButton: { backgroundColor: '#059669', alignItems: 'center', borderRadius: 12, paddingVertical: 18, marginTop: 10 },
   primaryButtonText: { color: '#fff', fontSize: 18, fontWeight: '800' },
+  addShopButton: { backgroundColor: '#059669', alignItems: 'center', justifyContent: 'center', borderRadius: 12, paddingHorizontal: 18, paddingVertical: 12, minHeight: 44, marginTop: 10, alignSelf: 'flex-start' },
+  addShopButtonText: { color: '#fff', fontSize: 14, fontWeight: '800', textAlign: 'center' },
   secondaryButton: { backgroundColor: '#ecfdf5', borderWidth: 1, borderColor: '#a7f3d0', alignItems: 'center', borderRadius: 12, paddingVertical: 16, marginTop: 9, marginBottom: 10 },
   secondaryButtonText: { color: '#047857', fontSize: 17, fontWeight: '800' },
   actionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 10 },

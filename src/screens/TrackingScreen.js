@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, Image, Linking, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, Modal, KeyboardAvoidingView, Platform } from 'react-native';
+import { Alert, Image, Linking, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, Modal, KeyboardAvoidingView, Platform, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
 import { tr } from '../config/localization';
 import KeyboardSafeScrollView from '../components/KeyboardSafeScrollView';
+import LiveMap from '../components/LiveMap';
 import { auth, db } from '../config/firebase';
 import { doc, onSnapshot, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 
@@ -35,8 +36,26 @@ function DemoAd() {
   );
 }
 
+function formatRelativeTime(ms) {
+  const diff = Date.now() - ms;
+  if (diff < 60000) return 'Updated just now';
+  const mins = Math.floor(diff / 60000);
+  if (mins < 60) return `Updated ${mins} min ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `Updated ${hrs} hr ago`;
+  return `Updated ${Math.floor(hrs / 24)} day(s) ago`;
+}
+
 export default function TrackingScreen({ topClearance, order, userId, language = 'en', onBack }) {
   const t = value => tr(language, value);
+  const availabilityText = value => ({
+    'Available': t('In stock'),
+    'Not available': t('Out of stock'),
+    'Partial': t('Partially available'),
+    'Alternative': t('Alternative suggested')
+  }[value] || t(value || ''));
+  const { width } = useWindowDimensions();
+  const mapHeight = Math.min(220, Math.max(180, Math.round(width * 0.5)));
   const [paymentRequest, setPaymentRequest] = useState(null);
   const [paymentError, setPaymentError] = useState('');
   const [transactionId, setTransactionId] = useState('');
@@ -44,6 +63,11 @@ export default function TrackingScreen({ topClearance, order, userId, language =
   const [paymentSettings, setPaymentSettings] = useState({});
   const [selectedPlan, setSelectedPlan] = useState('per_booking');
   const [locationSharing, setLocationSharing] = useState(order.locationSharingEnabled === true);
+  const [providerLocation, setProviderLocation] = useState(null);
+  const [servicePayment, setServicePayment] = useState(null);
+  const [serviceMethod, setServiceMethod] = useState('upi');
+  const [serviceReference, setServiceReference] = useState('');
+  const [submittingService, setSubmittingService] = useState(false);
   const [showCompletedModal, setShowCompletedModal] = useState(false);
   const completionPopupShownRef = useRef(false);
   const locationSubscription = useRef(null);
@@ -67,6 +91,8 @@ export default function TrackingScreen({ topClearance, order, userId, language =
     ? order.statusHistory
     : [{ status: order.status || 'Request received', changedAt: order.createdAtServer || order.createdAt, changedBy: 'Historical record (older order)' }];
   const needsPlatformPayment = order.platformFeeStatus === 'required' && !isTerminal;
+  const needsServicePayment = isComplete && !isCancelled && !servicePayment
+    && (order.totalAmount != null || order.paymentAmount != null);
   const paymentRef = needsPlatformPayment && userId
     ? doc(db, 'paymentRequests', `${userId}_${order.id}`)
     : null;
@@ -210,6 +236,33 @@ export default function TrackingScreen({ topClearance, order, userId, language =
     });
   }, []);
 
+  const providerIdForMap = order.assignedProvider?.id || '';
+  useEffect(() => {
+    if (!providerIdForMap) {
+      setProviderLocation(null);
+      return undefined;
+    }
+    return onSnapshot(doc(db, 'providerLocations', providerIdForMap), snapshot => {
+      setProviderLocation(snapshot.exists() ? { id: snapshot.id, ...snapshot.data() } : null);
+    }, error => {
+      console.error('Failed to load provider location:', error);
+      setProviderLocation(null);
+    });
+  }, [providerIdForMap]);
+
+  useEffect(() => {
+    if (!isComplete) {
+      setServicePayment(null);
+      return undefined;
+    }
+    return onSnapshot(doc(db, 'customerPayments', order.id), snapshot => {
+      setServicePayment(snapshot.exists() ? { id: snapshot.id, ...snapshot.data() } : null);
+    }, error => {
+      console.error('Failed to load service payment:', error);
+      setServicePayment(null);
+    });
+  }, [order.id, isComplete]);
+
   useEffect(() => {
     if (!paymentRef) return undefined;
     return onSnapshot(paymentRef, snapshot => {
@@ -258,6 +311,74 @@ export default function TrackingScreen({ topClearance, order, userId, language =
     }
   };
 
+  const submitServicePayment = async () => {
+    if (!userId || auth.currentUser?.uid !== userId) {
+      return Alert.alert(t('Could not record payment'), t('Your signed-in account does not match this booking.'));
+    }
+    const amount = Number(order.totalAmount ?? order.paymentAmount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return Alert.alert(t('No amount to pay'), t('The service amount has not been recorded yet. Please contact support.'));
+    }
+    if (serviceMethod === 'upi') {
+      if (!paymentSettings.paymentQrUrl) {
+        return Alert.alert(t('GPay QR not configured'), t('UPI payment is unavailable until an administrator adds the payment QR code.'));
+      }
+      if (!/^[A-Za-z0-9-]{6,40}$/.test(serviceReference.trim())) {
+        return Alert.alert(t('Check transaction ID'), t('Enter the UPI transaction reference shown by your payment app.'));
+      }
+    }
+    setSubmittingService(true);
+    try {
+      await setDoc(doc(db, 'customerPayments', order.id), {
+        bookingId: order.id,
+        orderNumber: order.orderNumber,
+        userId,
+        userName: order.userName || null,
+        providerId: order.assignedProvider?.id || null,
+        providerName: providerName || order.assignedProvider?.name || null,
+        amount,
+        method: serviceMethod,
+        reference: serviceMethod === 'upi' ? serviceReference.trim() : null,
+        status: 'pending',
+        recordedAt: serverTimestamp()
+      });
+      setServiceReference('');
+      Alert.alert(
+        t('Payment recorded'),
+        t('Your payment is recorded and pending admin verification. The provider is notified only after the admin verifies it.')
+      );
+    } catch (error) {
+      console.error('Failed to record service payment:', error);
+      Alert.alert(t('Could not record payment'), error.message || t('Check your connection and try again.'));
+    } finally {
+      setSubmittingService(false);
+    }
+  };
+
+  const providerLat = Number(providerLocation?.latitude);
+  const providerLng = Number(providerLocation?.longitude);
+  const hasProviderCoords = Number.isFinite(providerLat) && Number.isFinite(providerLng)
+    && Math.abs(providerLat) <= 90 && Math.abs(providerLng) <= 180;
+  const updatedAtMs = providerLocation?.updatedAt?.toMillis
+    ? providerLocation.updatedAt.toMillis()
+    : (providerLocation?.updatedAt instanceof Date ? providerLocation.updatedAt.getTime() : null);
+  const isProviderSharing = providerLocation?.isSharing === true && hasProviderCoords
+    && (updatedAtMs == null || Date.now() - updatedAtMs < 15 * 60 * 1000);
+  const customerLat = Number(order.serviceLocation?.latitude);
+  const customerLng = Number(order.serviceLocation?.longitude);
+  const hasCustomerCoords = Number.isFinite(customerLat) && Number.isFinite(customerLng);
+  const lastUpdateText = updatedAtMs ? formatRelativeTime(updatedAtMs) : '';
+  const mapMarkers = [];
+  if (isProviderSharing) {
+    mapMarkers.push({ latitude: providerLat, longitude: providerLng, color: '#059669', label: `${t('Provider')}${lastUpdateText ? ' · ' + lastUpdateText : ''}` });
+  }
+  if (hasCustomerCoords) {
+    mapMarkers.push({ latitude: customerLat, longitude: customerLng, color: '#2563eb', label: t('Your location') });
+  }
+  const mapCenter = isProviderSharing
+    ? { latitude: providerLat, longitude: providerLng }
+    : (hasCustomerCoords ? { latitude: customerLat, longitude: customerLng } : undefined);
+
   return (
     <View style={styles.container}>
       <View style={[styles.header, { paddingTop: topClearance + 6 }]}>
@@ -273,31 +394,32 @@ export default function TrackingScreen({ topClearance, order, userId, language =
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
         <KeyboardSafeScrollView contentContainerStyle={[styles.content, { paddingBottom: 60 }]} keyboardShouldPersistTaps="handled">
         <View style={styles.mapCard}>
-          <View style={styles.mapCanvas}>
-            <View style={[styles.road, styles.roadOne]} />
-            <View style={[styles.road, styles.roadTwo]} />
-            <View style={[styles.road, styles.roadThree]} />
-            <View style={[styles.routeLine, styles.routeOne]} />
-            <View style={[styles.routeLine, styles.routeTwo]} />
-            <View style={[styles.mapMarker, styles.providerMarker]}>
-              <Ionicons name="bicycle" size={18} color="#ffffff" />
+          {isProviderSharing || hasCustomerCoords ? (
+            <LiveMap markers={mapMarkers} center={mapCenter} height={mapHeight} zoom={13} />
+          ) : (
+            <View style={[styles.mapCanvas, { height: mapHeight, alignItems: 'center', justifyContent: 'center' }]}>
+              <Ionicons name="location-outline" size={34} color="#94a3b8" />
+              <Text style={styles.mapEmptyText}>{t('Location will appear here once it is available.')}</Text>
             </View>
-            <View style={[styles.mapMarker, styles.destinationMarker]}>
-              <Ionicons name="home" size={17} color="#ffffff" />
-            </View>
+          )}
+          {isProviderSharing && (
             <View style={styles.mapStatusPill}>
-              <View style={styles.demoDot} />
-              <Text style={styles.mapStatusText}>{t('DEMO MAP • NOT LIVE GPS')}</Text>
+              <View style={styles.liveDot} />
+              <Text style={styles.mapStatusText}>{t('LIVE PROVIDER LOCATION')}{lastUpdateText ? ` · ${lastUpdateText}` : ''}</Text>
             </View>
+          )}
+          {isProviderSharing && (
             <View style={styles.mapLegend}>
               <Text style={styles.mapLegendText}>● {t('Provider')}     ● {t('Your location')}</Text>
             </View>
-          </View>
-          <View style={styles.locationRow}>
-            <Ionicons name="location" size={18} color="#059669" />
-            <View style={{ flex: 1 }}>
-              <Text style={styles.locationLabel}>{t('Your service location')}</Text>
-              <Text style={styles.locationText}>{location}</Text>
+          )}
+          <View style={styles.locationBlock}>
+            <View style={styles.locationRow}>
+              <Ionicons name="location" size={18} color="#059669" />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.locationLabel}>{t('Your service location')}</Text>
+                <Text style={styles.locationText}>{location}</Text>
+              </View>
             </View>
             {isProviderAssigned && !isTerminal && (
               <View style={styles.liveLocationControls}>
@@ -446,6 +568,115 @@ export default function TrackingScreen({ topClearance, order, userId, language =
           )}
         </View>
 
+        {needsServicePayment && (
+          <View style={styles.paymentCard}>
+            <Text style={styles.paymentTitle}>{t('Pay for service')}</Text>
+            <Text style={styles.paymentCopy}>{t('Payment is pending until admin verification.')}</Text>
+            <Text style={styles.amountLabel}>{t('Total amount')}</Text>
+            <Text style={styles.amountValue}>₹{amount}</Text>
+            {paymentSettings.paymentQrUrl ? (
+              <Image source={{ uri: paymentSettings.paymentQrUrl }} style={styles.qrImage} resizeMode="contain" />
+            ) : (
+              <View style={styles.qrPlaceholder}>
+                <Ionicons name="qr-code-outline" size={26} color="#64748b" />
+                <Text style={styles.qrPlaceholderText}>{t('Add QR')}</Text>
+              </View>
+            )}
+            <Text style={styles.payViaLabel}>{t('PAYMENT INSTRUCTIONS')}</Text>
+            <Text style={styles.upiHint}>{t('Scan with GPay / PhonePe / UPI')}</Text>
+            <View style={styles.planChoices}>
+              {[
+                { key: 'upi', icon: 'phone-portrait-outline', title: t('UPI') },
+                { key: 'cash', icon: 'cash-outline', title: t('Cash') }
+              ].map(option => (
+                <TouchableOpacity
+                  key={option.key}
+                  onPress={() => setServiceMethod(option.key)}
+                  style={[styles.planChoice, serviceMethod === option.key && styles.planChoiceSelected]}
+                >
+                  <View style={[styles.planIconWrap, serviceMethod === option.key && styles.planIconWrapSelected]}>
+                    <Ionicons name={option.icon} size={17} color={serviceMethod === option.key ? '#047857' : '#64748b'} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.planChoiceTitle, serviceMethod === option.key && { color: '#047857' }]}>{option.title}</Text>
+                  </View>
+                  {serviceMethod === option.key && <Ionicons name="checkmark-circle" size={18} color="#047857" />}
+                </TouchableOpacity>
+              ))}
+            </View>
+            {serviceMethod === 'upi' && (
+              <TextInput
+                value={serviceReference}
+                onChangeText={setServiceReference}
+                placeholder={t('Enter UPI transaction ID')}
+                placeholderTextColor="#94a3b8"
+                autoCapitalize="characters"
+                maxLength={40}
+                style={styles.input}
+              />
+            )}
+            {serviceMethod === 'cash' && (
+              <Text style={styles.cashHint}>{t('Pay cash to your provider and record it here for admin verification.')}</Text>
+            )}
+            <TouchableOpacity style={styles.primaryButton} onPress={submitServicePayment} disabled={submittingService}>
+              <Text style={styles.primaryButtonText}>{submittingService ? t('Saving') + '…' : t('Record payment')}</Text>
+            </TouchableOpacity>
+            <Text style={styles.paymentNote}>{t('Displayed QR does not verify payment. Admin must approve before it is marked paid.')}</Text>
+          </View>
+        )}
+
+        {servicePayment && isComplete && (
+          <View style={styles.paymentCard}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+              <Text style={styles.paymentTitle}>{t('Service payment')}</Text>
+              <View style={[styles.statusPill, servicePayment.status === 'verified' ? styles.successPill : servicePayment.status === 'rejected' ? styles.rejectPill : styles.warningPill]}>
+                <Text style={[styles.statusPillText, servicePayment.status === 'verified' ? styles.successPillText : servicePayment.status === 'rejected' ? styles.rejectPillText : styles.warningPillText]}>
+                  {servicePayment.status === 'verified' ? t('Verified') : servicePayment.status === 'rejected' ? t('Rejected') : t('Pending verification')}
+                </Text>
+              </View>
+            </View>
+            <Text style={styles.paymentCopy}>₹{servicePayment.amount} · {servicePayment.method === 'cash' ? t('Cash') : t('UPI')}{servicePayment.reference ? ` · ${servicePayment.reference}` : ''}</Text>
+            <Text style={styles.paymentNote}>
+              {servicePayment.status === 'pending'
+                ? t('Your payment is recorded and awaiting admin verification. It is not marked paid yet.')
+                : servicePayment.status === 'verified'
+                  ? t('Admin verified your payment.')
+                  : t('Admin could not verify this payment. Please contact support.')}
+            </Text>
+          </View>
+        )}
+
+        {(!!order.shopName || (Array.isArray(order.shopProgress) && order.shopProgress.length > 0)) && (
+          <View style={styles.paymentCard}>
+            <Text style={styles.paymentTitle}>{t('Shop order')}</Text>
+            {!!order.shopName && <Text style={styles.paymentCopy}>{t('Shop')}: {order.shopName}</Text>}
+            {!!(Array.isArray(order.shopProgress) && order.shopProgress.length) && (
+              <>
+                <Text style={styles.meta}>
+                  {t('Packing progress')}: {order.shopProgress.length}/12 · {order.shopProgress[order.shopProgress.length - 1]?.status || ''}
+                </Text>
+                {!!(Array.isArray(order.marketItems) && order.marketItems.length) && (
+                  <View style={{ marginTop: 8 }}>
+                    {order.marketItems.map((item, index) => {
+                      const info = order.shopItemAvailability?.[String(index)];
+                      return (
+                        <View key={`${item.name}-${index}`} style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8, paddingVertical: 4, borderTopWidth: 1, borderTopColor: '#f1f5f9' }}>
+                          <Text style={styles.copy}>{item.name}{item.quantity ? ` · ${item.quantity}` : ''}</Text>
+                          {!!info && (
+                            <Text style={styles.meta}>
+                              {availabilityText(info.availability)}{info.quantity ? ` · ${info.quantity}` : ''}
+                            </Text>
+                          )}
+                        </View>
+                      );
+                    })}
+                  </View>
+                )}
+              </>
+            )}
+          </View>
+        )}
+
         <View style={styles.statusCard}>
           <View style={styles.statusTop}>
             <View style={[styles.statusIcon, { backgroundColor: statusColor.color }]}>
@@ -548,6 +779,10 @@ const styles = StyleSheet.create({
   callProviderText: { color: '#047857', fontSize: 12, fontWeight: '800' },
   paymentHeading: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 },
   paymentCopy: { color: '#475569', fontSize: 12, lineHeight: 18 },
+  payViaLabel: { color: '#334155', fontSize: 9, fontWeight: '800', letterSpacing: 0.5, marginTop: 12 },
+  upiHint: { color: '#64748b', fontSize: 11, marginTop: 4 },
+  cashHint: { color: '#92400e', fontSize: 11, marginTop: 8, lineHeight: 16 },
+  paymentNote: { color: '#94a3b8', fontSize: 10, marginTop: 8, lineHeight: 15, textAlign: 'center' },
   qrImage: { width: 190, height: 190, alignSelf: 'center', marginVertical: 12 },
   qrPlaceholder: { alignItems: 'center', justifyContent: 'center', minHeight: 150, backgroundColor: '#f8fafc', borderWidth: 1, borderColor: '#d1fae5', borderStyle: 'dashed', borderRadius: 12, marginTop: 12, padding: 16 },
   qrPlaceholderTitle: { color: '#334155', fontSize: 12, fontWeight: '800', marginTop: 7 },
@@ -585,16 +820,19 @@ const styles = StyleSheet.create({
   destinationMarker: { right: '16%', top: 62, backgroundColor: '#e11d48' },
   mapStatusPill: { position: 'absolute', top: 10, left: 10, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#ffffff', paddingHorizontal: 9, paddingVertical: 6, borderRadius: 12 },
   demoDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#f59e0b' },
+  liveDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#059669' },
+  mapEmptyText: { color: '#64748b', fontSize: 12, fontWeight: '600', marginTop: 8, paddingHorizontal: 20, textAlign: 'center' },
   mapStatusText: { color: '#475569', fontSize: 9, fontWeight: '800' },
   mapLegend: { position: 'absolute', right: 10, bottom: 10, backgroundColor: 'rgba(255,255,255,0.92)', paddingHorizontal: 9, paddingVertical: 5, borderRadius: 8 },
   mapLegendText: { color: '#475569', fontSize: 9, fontWeight: '700' },
-  locationRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, padding: 12 },
+  locationBlock: { padding: 12 },
+  locationRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
   locationLabel: { color: '#64748b', fontSize: 10, fontWeight: '700' },
   locationText: { color: '#0f172a', fontSize: 12, fontWeight: '700', marginTop: 2 },
-  liveLocationControls: { borderTopWidth: 1, borderTopColor: '#f1f5f9', padding: 12, gap: 10 },
-  liveLocationCopy: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, flex: 1 },
+  liveLocationControls: { borderTopWidth: 1, borderTopColor: '#f1f5f9', paddingTop: 12, marginTop: 12, gap: 10 },
+  liveLocationCopy: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
   liveLocationText: { flex: 1, color: '#334155', fontSize: 11, fontWeight: '700', lineHeight: 16 },
-  liveLocationButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: '#047857', paddingVertical: 11, paddingHorizontal: 16, borderRadius: 10, marginTop: 2 },
+  liveLocationButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', alignSelf: 'stretch', backgroundColor: '#047857', paddingVertical: 12, paddingHorizontal: 16, borderRadius: 10 },
   liveLocationStopButton: { backgroundColor: '#fff1f2', borderWidth: 1, borderColor: '#fecdd3' },
   liveLocationButtonText: { color: '#ffffff', fontSize: 11, fontWeight: '800' },
   liveLocationStopText: { color: '#be123c' },

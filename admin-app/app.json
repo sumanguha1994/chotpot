@@ -6,12 +6,17 @@
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "scheme": "chotpot-admin",
+    "icon": "./assets/icon.png",
     "ios": {
       "bundleIdentifier": "com.chotpot.admin"
     },
     "android": {
       "package": "com.chotpot.admin",
       "googleServicesFile": "./google-services.json",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#ffffff"
+      },
       "softwareKeyboardLayoutMode": "resize",
       "permissions": [
         "android.permission.POST_NOTIFICATIONS"

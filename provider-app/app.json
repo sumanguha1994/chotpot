@@ -1,0 +1,46 @@
+{
+  "expo": {
+    "name": "ChotPot Provider",
+    "slug": "chotpot-runner",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "scheme": "chotpot-provider",
+    "icon": "./assets/icon.png",
+    "ios": {
+      "bundleIdentifier": "com.chotpot.provider"
+    },
+    "android": {
+      "package": "com.chotpot.provider",
+      "googleServicesFile": "./google-services.json",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/icon.png",
+        "backgroundColor": "#ffffff"
+      },
+      "softwareKeyboardLayoutMode": "resize",
+      "permissions": [
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-notifications",
+        {
+          "color": "#059669",
+          "defaultChannel": "tasks"
+        }
+      ],
+      "expo-font",
+      "expo-location",
+      "./plugins/withAndroidPermissionCleanup.js"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "3b77666a-9a5d-4ea5-913b-3625cc9b1f2d"
+      }
+    },
+    "owner": "sourabhnil"
+  }
+}

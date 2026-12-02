@@ -1,0 +1,31 @@
+{
+  "expo": {
+    "name": "ChotPot Shopkeeper",
+    "slug": "chotpot-dokandar",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "scheme": "chotpot-shopkeeper",
+    "icon": "./assets/icon.png",
+    "ios": {
+      "bundleIdentifier": "com.chotpot.shopkeeper"
+    },
+    "android": {
+      "package": "com.chotpot.shopkeeper",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/icon.png",
+        "backgroundColor": "#ffffff"
+      },
+      "softwareKeyboardLayoutMode": "resize"
+    },
+    "plugins": [
+      "expo-font"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "d128dc17-a09e-4023-906e-71970f27590c"
+      }
+    },
+    "owner": "sourabhnil"
+  }
+}

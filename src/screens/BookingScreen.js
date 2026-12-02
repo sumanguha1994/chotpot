@@ -33,6 +33,22 @@ const isWithinServiceHours = (minutes, availability) => (
   minutes != null && minutes >= availability.startHour * 60 && minutes < availability.endHour * 60
 );
 
+const getISTMinutes = () => {
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Kolkata',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23'
+    }).formatToParts(new Date());
+    const h = Number(parts.find(p => p.type === 'hour')?.value);
+    const m = Number(parts.find(p => p.type === 'minute')?.value);
+    if (Number.isFinite(h) && Number.isFinite(m)) return h * 60 + m;
+  } catch (_) {}
+  const now = new Date();
+  return now.getHours() * 60 + now.getMinutes();
+};
+
 const formatServiceHours = availability => {
   const formatHour = hour => {
     const normalized = hour % 24;
@@ -170,8 +186,7 @@ export default function BookingScreen({ topClearance, user, service, serviceLoca
     if (invalidQuantityField) return Alert.alert(t('Check the quantity'), `${t(invalidQuantityField.label)}: ${t('Enter a whole number of cylinders, at least')} ${invalidQuantityField.min}.`);
     const restrictedHours = service.availability && !(service.availability.startHour === 0 && service.availability.endHour === 24);
     if (restrictedHours && answers.schedule === 'As soon as possible') {
-      const now = new Date();
-      const currentMinutes = now.getHours() * 60 + now.getMinutes();
+      const currentMinutes = getISTMinutes();
       if (!isWithinServiceHours(currentMinutes, service.availability)) {
         return Alert.alert(`⏰ ${t('Service unavailable now')}`, `${t('This service is available')}: ${t(service.timeWindowLabel || formatServiceHours(service.availability))}. ${t('Please choose a time within service hours.')}`);
       }
@@ -187,8 +202,7 @@ export default function BookingScreen({ topClearance, user, service, serviceLoca
         return Alert.alert(`⏰ ${t('Service unavailable at that time')}`, `${t('This service is available')}: ${t(service.timeWindowLabel || formatServiceHours(service.availability))}. ${t('Please choose a time within service hours.')}`);
       }
       if (answers.schedule === 'Today') {
-        const now = new Date();
-        const currentMinutes = now.getHours() * 60 + now.getMinutes();
+        const currentMinutes = getISTMinutes();
         if (selectedMinutes < currentMinutes) {
           setTimeUnavailable(true);
           setTimeUnavailableReason('The selected time has already passed. Please choose a future time today.');
@@ -376,7 +390,7 @@ export default function BookingScreen({ topClearance, user, service, serviceLoca
                       setAnswer('preferredTime', value);
                       const selectedMinutes = parseTime(value);
                       const withinHours = isWithinServiceHours(selectedMinutes, service.availability);
-                      const currentMinutes = new Date().getHours() * 60 + new Date().getMinutes();
+                      const currentMinutes = getISTMinutes();
                       const isPastToday = answers.schedule === 'Today' && selectedMinutes != null && selectedMinutes < currentMinutes;
                       setTimeUnavailable(value.length > 0 && (!withinHours || isPastToday));
                       setTimeUnavailableReason(isPastToday

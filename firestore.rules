@@ -13,6 +13,18 @@ service cloud.firestore {
       return signedIn() && request.auth.token.admin == true;
     }
 
+    function currentProviderId() {
+      return signedIn() && exists(/databases/$(database)/documents/providerSessions/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/providerSessions/$(request.auth.uid)).data.get('providerId', '')
+        : '';
+    }
+
+    function currentShopId() {
+      return signedIn() && exists(/databases/$(database)/documents/shopSessions/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/shopSessions/$(request.auth.uid)).data.get('shopId', '')
+        : '';
+    }
+
     function isTerminalBooking(status) {
       return status in ['Completed', 'Cancelled', 'Rejected', 'Delivered'];
     }
@@ -225,7 +237,12 @@ service cloud.firestore {
     }
 
     match /bookings/{bookingId} {
-      allow get, list: if isAdmin() || (signedIn() && resource.data.userId == request.auth.uid);
+      allow get, list: if isAdmin()
+        || (signedIn() && resource.data.userId == request.auth.uid)
+        || (currentProviderId() != ''
+          && currentProviderId() == resource.data.get('assignedProvider', {}).get('id', ''))
+        || (currentShopId() != ''
+          && currentShopId() == resource.data.get('shopId', ''));
       allow create: if isAdmin() || (signedIn() && validCustomerBooking(bookingId));
       allow update: if isAdmin() || (signedIn()
         && resource.data.userId == request.auth.uid
@@ -263,7 +280,46 @@ service cloud.firestore {
             'locationSharingEnabled', 'locationSharingStoppedAt'
           ])
           && request.resource.data.locationSharingEnabled == false
-          && request.resource.data.locationSharingStoppedAt == request.time);
+          && request.resource.data.locationSharingStoppedAt == request.time)
+        || (currentProviderId() != ''
+          && currentProviderId() == resource.data.get('assignedProvider', {}).get('id', '')
+          && !isTerminalBooking(resource.data.status)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status', 'assignmentStatus', 'statusHistory', 'updatedAt',
+            'rejectionReason', 'estimatedArrival', 'actualDuration',
+            'customerBehavior', 'providerFeedback', 'paymentAmount',
+            'paymentTransactionId', 'paymentRecordedAt'
+          ])
+          && request.resource.data.status in [
+            'Assigned', 'Provider on the way', 'Arrived', 'In progress', 'Completed', 'Rejected', 'Delayed', 'Cancelled'
+          ]
+          && (
+            (resource.data.status == 'Confirmed' && request.resource.data.status in ['Assigned', 'Rejected'])
+            || (resource.data.status == 'Assigned' && request.resource.data.status in ['Provider on the way', 'Arrived', 'Rejected', 'Cancelled', 'Delayed'])
+            || (resource.data.status == 'Provider on the way' && request.resource.data.status in ['Arrived', 'Cancelled', 'Delayed'])
+            || (resource.data.status == 'Arrived' && request.resource.data.status in ['In progress', 'Cancelled', 'Delayed'])
+            || (resource.data.status == 'In progress' && request.resource.data.status in ['Completed', 'Delayed'])
+            || (resource.data.status == 'Delayed' && request.resource.data.status in ['Arrived', 'Cancelled'])
+          ))
+        || (currentProviderId() != ''
+          && currentProviderId() == resource.data.get('assignedProvider', {}).get('id', '')
+          && resource.data.status == 'In progress'
+          && request.resource.data.status == resource.data.status
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['statusHistory', 'updatedAt'])
+          && request.resource.data.statusHistory.size() > resource.data.statusHistory.size()
+          && request.resource.data.statusHistory[request.resource.data.statusHistory.size() - 1].stage is string
+          && request.resource.data.statusHistory[request.resource.data.statusHistory.size() - 1].changedBy == 'provider:' + currentProviderId()
+          && (request.resource.data.statusHistory.size() < 2
+            || request.resource.data.statusHistory[request.resource.data.statusHistory.size() - 1].stage
+              != request.resource.data.statusHistory[request.resource.data.statusHistory.size() - 2].stage))
+        || (currentShopId() != ''
+          && currentShopId() == resource.data.get('shopId', '')
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+               'shopProgress', 'shopItemAvailability', 'shopStatus', 'updatedAt'
+             ])
+          && request.resource.data.shopProgress.size() >= resource.data.get('shopProgress', []).size()
+          && (request.resource.data.shopProgress.size() == 0
+            || request.resource.data.shopProgress[request.resource.data.shopProgress.size() - 1].changedBy == 'shop:' + currentShopId()));
       allow delete: if isAdmin();
     }
 
@@ -370,6 +426,123 @@ service cloud.firestore {
         && resource.data.uid == request.auth.uid
         && request.resource.data.uid == request.auth.uid;
       allow delete: if isAdmin() && resource.data.uid == request.auth.uid;
+    }
+
+    match /providerNotificationTokens/{tokenId} {
+      allow get, list: if false;
+      allow create: if currentProviderId() != ''
+        && request.resource.data.providerId == currentProviderId()
+        && request.resource.data.keys().hasOnly(['providerId', 'token', 'updatedAt']);
+      allow update: if currentProviderId() != ''
+        && resource.data.providerId == currentProviderId()
+        && request.resource.data.providerId == currentProviderId();
+      allow delete: if currentProviderId() != '' && resource.data.providerId == currentProviderId();
+    }
+
+    match /providerLogins/{phone} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /providerSessions/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow create, update: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.providerId is string
+        && exists(/databases/$(database)/documents/providers/$(request.resource.data.providerId))
+        && get(/databases/$(database)/documents/providers/$(request.resource.data.providerId)).data.get('pin', '') == request.resource.data.get('pin', '');
+      allow delete: if signedIn() && request.auth.uid == uid;
+    }
+
+    match /providerLocations/{providerId} {
+      allow get: if signedIn();
+      allow list: if isAdmin();
+      allow create, update: if currentProviderId() != ''
+        && currentProviderId() == providerId
+        && request.resource.data.providerId == providerId
+        && request.resource.data.keys().hasOnly([
+          'providerId', 'latitude', 'longitude', 'accuracyMeters',
+          'isSharing', 'updatedAt', 'stoppedAt'
+        ]);
+      allow delete: if isAdmin();
+    }
+
+    match /providerShifts/{shiftId} {
+      allow get: if isAdmin() || (currentProviderId() != '' && currentProviderId() == resource.data.providerId);
+      allow list: if isAdmin() || (currentProviderId() != '' && currentProviderId() == resource.data.providerId);
+      allow create: if currentProviderId() != ''
+        && request.resource.data.providerId == currentProviderId()
+        && request.resource.data.status == 'active'
+        && request.resource.data.keys().hasOnly([
+          'providerId', 'dateKey', 'status', 'startedAt',
+          'startedAtClient', 'updatedAt', 'endedAt'
+        ]);
+      allow update: if currentProviderId() != ''
+        && resource.data.providerId == currentProviderId()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'endedAt', 'updatedAt'
+        ])
+        && request.resource.data.status in ['active', 'ended'];
+      allow delete: if isAdmin();
+    }
+
+    match /shopLogins/{phone} {
+      allow get: if signedIn();
+      allow list: if isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /shopSessions/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow create, update: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.shopId is string
+        && exists(/databases/$(database)/documents/shops/$(request.resource.data.shopId))
+        && get(/databases/$(database)/documents/shops/$(request.resource.data.shopId)).data.get('pin', '') == request.resource.data.get('pin', '');
+      allow delete: if signedIn() && request.auth.uid == uid;
+    }
+
+    match /shops/{shopId} {
+      allow get: if isAdmin() || (currentShopId() != '' && currentShopId() == shopId);
+      allow list: if isAdmin() || (currentShopId() != '' && currentShopId() == shopId);
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /providerPayouts/{payoutId} {
+      allow get: if isAdmin() || (currentProviderId() != '' && currentProviderId() == resource.data.providerId);
+      allow list: if isAdmin() || (currentProviderId() != '' && currentProviderId() == resource.data.providerId);
+      allow write: if isAdmin();
+    }
+
+    match /customerPayments/{paymentId} {
+      allow get, list: if isAdmin()
+        || (signedIn() && resource.data.userId == request.auth.uid)
+        || (currentProviderId() != '' && currentProviderId() == resource.data.providerId);
+      allow create: if signedIn()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.method in ['upi', 'cash']
+        && request.resource.data.amount is number
+        && request.resource.data.amount > 0
+        && request.resource.data.keys().hasOnly([
+          'bookingId', 'orderNumber', 'userId', 'userName', 'providerId',
+          'providerName', 'amount', 'method', 'reference', 'status', 'recordedAt'
+        ]);
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'verifiedAt', 'verifiedBy', 'note'
+        ])
+        && request.resource.data.status in ['verified', 'rejected'];
+      allow delete: if isAdmin();
+    }
+
+    match /providerLedger/{ledgerId} {
+      allow get: if isAdmin() || (currentProviderId() != '' && currentProviderId() == resource.data.providerId);
+      allow list: if isAdmin() || (currentProviderId() != '' && currentProviderId() == resource.data.providerId);
+      allow write: if isAdmin();
     }
   }
 }
